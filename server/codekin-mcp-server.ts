@@ -129,7 +129,7 @@ export function buildCodekinMcpServer(api: CodekinApi): McpServer {
       description:
         'All Codekin sessions in one compact row each: state (working / idle / waiting_on_prompt / stopped / archived), repo, branch, and — for your children — child status and verification. Control tools only act on your own children.',
       inputSchema: {
-        source: z.enum(['manual', 'webhook', 'workflow', 'stepflow', 'orchestrator', 'agent']).optional(),
+        source: z.enum(['manual', 'webhook', 'workflow', 'stepflow', 'orchestrator', 'agent', 'routine']).optional(),
         active: z.boolean().optional().describe('Exclude archived sessions'),
       },
     },

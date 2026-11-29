@@ -52,7 +52,7 @@ export interface PersistedSession {
   controller?: import('./types.js').SessionController
   created: string
   lastTurnAt?: string
-  source?: 'manual' | 'webhook' | 'workflow' | 'stepflow' | 'orchestrator' | 'agent'
+  source?: 'manual' | 'webhook' | 'workflow' | 'stepflow' | 'orchestrator' | 'agent' | 'routine'
   provider?: import('./coding-process.js').CodingProvider
   model?: string
   effort?: string

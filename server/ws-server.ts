@@ -53,6 +53,10 @@ import { LoopStore } from './loop-store.js'
 import { LoopEngine } from './loop-engine.js'
 import { LoopArtifactStore } from './loop-artifacts.js'
 import { createLoopRouter } from './loop-routes.js'
+import { RoutineStore } from './routine-store.js'
+import { RoutineService, type RoutineEvent } from './routine-service.js'
+import { createRoutineRouter, createTimeZoneRouter } from './routine-routes.js'
+import { readUserTimeZone } from './user-timezone.js'
 import { createRunsRouter } from './runs-routes.js'
 import { RunStore } from './run-store.js'
 import { TaskStore } from './task-store.js'
@@ -505,6 +509,20 @@ void loopEngine.recoverAll().then(({ resumed, waiting, failed }) => {
   }
 }).catch((err) => console.error('[loops] Recovery failed:', err))
 app.use('/api/loops', createLoopRouter(verifyUserOrJoe, extractToken, loopStore, loopEngine, loopArtifacts))
+// Routines: recurring agent tasks outside a repo (docs/ROUTINES-SPEC.md).
+// User token only. Dispatch rides the workflow engine's tick (registered below).
+const routineService = new RoutineService({
+  store: new RoutineStore(),
+  sessions,
+  getUserTimeZone: () => readUserTimeZone(sessions.archive),
+  routinesRoot: join(DATA_DIR, 'routines'),
+})
+{
+  const { failed } = routineService.recover()
+  if (failed) console.log(`[routines] Recovery: ${failed} step(s) interrupted by the restart marked failed`)
+}
+app.use('/api/routines', createRoutineRouter(verifyToken, extractToken, routineService))
+app.use(createTimeZoneRouter(verifyToken, extractToken, sessions.archive, () => routineService.rescheduleAll()))
 // Unified run read model — all engines' runs in one shape for the Automations feed.
 app.use('/api/runs', createRunsRouter(verifyUserOrJoe, extractToken, () => {
   try {
@@ -579,6 +597,17 @@ const authenticatedClients = new Set<WebSocket>()
 // clients (e.g. when a webhook creates a new session that all UIs should show).
 // Never wss.clients: that includes sockets still inside the auth window.
 sessions._globalBroadcast = (msg) => broadcastToAuthenticated(authenticatedClients, msg)
+routineService.on('routine_event', (event: RoutineEvent) => {
+  broadcastToAuthenticated(authenticatedClients, {
+    type: 'workflow_event',
+    engine: 'routine',
+    eventType: event.eventType,
+    runId: event.runId ?? '',
+    kind: event.routineId,
+    ...(event.stepId ? { stepKey: event.stepId } : {}),
+    ...(event.status ? { status: event.status } : {}),
+  })
+})
 
 /** Maps each WebSocket connection to its current session ID. */
 const clientSessions = new Map<WebSocket, string>()
@@ -902,6 +931,8 @@ server.listen(port, BIND_HOST, () => {
     })
     deploymentMonitor.pruneSamples()
     engine.registerTickTask('deployment-probes', 5 * 60_000, () => deploymentMonitor.sampleAll())
+    // Routines: fire due schedules and due follow-up steps on every tick.
+    engine.registerTickTask('routines', 60_000, () => routineService.tick())
 
     // Weekly host digest: checked hourly on the tick, sent when a week has
     // passed since the last one. The timestamp persists in archive settings so
@@ -1038,6 +1069,7 @@ server.listen(port, BIND_HOST, () => {
 async function gracefulShutdown(signal: string): Promise<void> {
   console.log(`${signal} received, shutting down...`)
   relayConnector.stop()
+  routineService.shutdown()
   shutdownWorkflowEngine()
   shutdownRepoActivityIndex()
   shutdownDeploymentMonitor()

@@ -111,7 +111,7 @@ export interface Session {
   /** Execution controller; unset means the default for the source (Joe for its children, else the user). */
   controller?: SessionController
   created: string
-  source: 'manual' | 'webhook' | 'workflow' | 'stepflow' | 'orchestrator' | 'agent'
+  source: 'manual' | 'webhook' | 'workflow' | 'stepflow' | 'orchestrator' | 'agent' | 'routine'
   /** Which AI coding assistant provider powers this session. Defaults to 'claude'. */
   provider: CodingProvider
   /** The spawned AI process (Claude CLI or OpenCode), or null if not running. */
@@ -266,7 +266,7 @@ export interface SessionInfo {
   place?: SessionPlace
   /** Folders attached beside the primary place, each with its own place. */
   attached?: Array<{ path: string; place: SessionPlace }>
-  source: 'manual' | 'webhook' | 'workflow' | 'stepflow' | 'orchestrator' | 'agent'
+  source: 'manual' | 'webhook' | 'workflow' | 'stepflow' | 'orchestrator' | 'agent' | 'routine'
   provider?: CodingProvider
   /** Model pinned to the session, if any — the sidebar row names it in its tooltip. */
   model?: string

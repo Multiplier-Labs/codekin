@@ -200,7 +200,7 @@ export interface Session {
   /** When a turn last started or finished; unset for sessions that never ran one. */
   lastTurnAt?: string
   /** How the session was created: manually by a user, by a GitHub webhook, or by a workflow. */
-  source?: 'manual' | 'webhook' | 'workflow' | 'stepflow' | 'orchestrator' | 'agent'
+  source?: 'manual' | 'webhook' | 'workflow' | 'stepflow' | 'orchestrator' | 'agent' | 'routine'
   /** Which AI provider powers this session. Defaults to 'claude'. */
   provider?: CodingProvider
   /** Model pinned to this session, if one was chosen (shown in the sidebar row's tooltip). */

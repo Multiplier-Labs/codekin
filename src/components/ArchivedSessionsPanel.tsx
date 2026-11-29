@@ -19,7 +19,7 @@
  */
 
 import { useState, useEffect, useCallback } from 'react'
-import { IconArchive, IconTrash, IconRobot, IconRobotFace, IconTimeline, IconX, IconLoader2, IconMessagePlus, IconGitBranch, IconPlayerPlay, IconFolderX } from '@tabler/icons-react'
+import { IconArchive, IconTrash, IconRobot, IconRobotFace, IconTimeline, IconCalendarRepeat, IconX, IconLoader2, IconMessagePlus, IconGitBranch, IconPlayerPlay, IconFolderX } from '@tabler/icons-react'
 import { listArchivedSessions, getArchivedSession, deleteArchivedSession, listArchivedLiveSessions, resumeSession, getRemovalPreflight, removeSessionWorktree, deleteSession, type ArchivedSessionInfo, type ArchivedSessionFull, type WorktreeRemovalPreflight } from '../lib/ccApi'
 import { rebuildFromHistory } from '../hooks/useChatSocket'
 import { ChatView } from './ChatView'
@@ -64,6 +64,7 @@ function SourceIcon({ source, size = 12 }: { source: string; size?: number }) {
   if (source === 'workflow') return <IconTimeline size={size} className="shrink-0 opacity-50" />
   if (source === 'joe' || source === 'agent') return <IconRobotFace size={size} className="shrink-0 opacity-50" />
   if (source === 'webhook') return <IconRobot size={size} className="shrink-0 opacity-50" />
+  if (source === 'routine') return <IconCalendarRepeat size={size} className="shrink-0 opacity-50" />
   return <IconArchive size={size} className="shrink-0 opacity-50" />
 }
 

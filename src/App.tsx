@@ -16,6 +16,7 @@ import { useState, useCallback, useEffect, useRef, useMemo, lazy, Suspense } fro
 import { transport } from './lib/transport'
 import { useSettings } from './hooks/useSettings'
 import { getPref, loadPrefs, setPref, usePref } from './lib/prefs'
+import { syncBrowserTimeZone } from './lib/userTimeZone'
 import { useRepos } from './hooks/useRepos'
 import { useSessions } from './hooks/useSessions'
 import { useAttentionNotifications } from './hooks/useAttentionNotifications'
@@ -113,6 +114,9 @@ export default function App(props: AppProps = {}) {
     if (!settings.token) return
     let cancelled = false
     void loadPrefs(settings.token).then(() => { if (!cancelled) setLoadedFor(settings.token) })
+    // Routines follow the user's timezone: fill it in from this browser the
+    // first time (a zone already stored wins). Older servers just 404.
+    void syncBrowserTimeZone(settings.token)
     return () => { cancelled = true }
   }, [settings.token])
   if (settings.token && loadedFor !== settings.token) return <div className="h-full bg-page" />
