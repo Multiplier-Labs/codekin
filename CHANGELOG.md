@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - **Routines (API).** Schedule recurring agent work that isn't tied to a repo: a prompt on a cron schedule, with up to four follow-up steps that run after a delay (`after: 1d`, optionally `at: "09:00"`) and get the previous step's final message. Each routine runs in its own folder with a `notes.md` memory, and its sessions appear in the sidebar. Tools in the routine's allowlist (MCP wildcards such as `mcp__notes__*` are allowed) are pre-approved. Anything else asks you and waits, and the step shows as needing you. Follow-ups are stored in the database, so they survive restarts. Steps cut off by a restart fail with a clear reason. `/api/routines`, see docs/ROUTINES-SPEC.md. The Automations tab comes next.
+- **Routines tab in Automations.** Each routine shows its schedule in its timezone, the next run and the latest run. **Run now** starts it straight away, whatever the schedule. A waiting follow-up has its own **Run … now**, and a running step can be opened (or answered) or cancelled. The Automations tabs scroll sideways on narrow screens instead of wrapping.
 - **Your timezone.** Codekin stores one timezone for you (`/api/settings/timezone`), filled in from your browser the first time. Routines follow it unless they pin their own zone, and handle daylight-saving changes. A time skipped in spring fires at the first valid minute after it, and a time repeated in autumn fires once.
 
 ## [0.14.2] - 2026-11-25
