@@ -227,7 +227,8 @@ A **Routines** tab in Automations:
    `routines` / `routine_runs` / `routine_steps` tables, the dispatcher path, folder +
    preamble, the `routine` session source and approval policy, API, notifications. Up to
    five steps per routine.
-2. **UI.** Routines tab, editor with allowlist builder, run detail, Settings timezone field.
+2. **UI.** Routines tab with Run now, run-a-waiting-step-now, open session and cancel (implemented); editor
+   with allowlist builder, run detail, Settings timezone field (not started).
 3. **Later.** Joe tools (`list_routines`, `trigger_routine`), Codex and
    OpenCode parity, file-defined routines (`~/.codekin/routines/*.md`) for review in git.
 

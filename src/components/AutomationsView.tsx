@@ -8,6 +8,7 @@
  *                model (GET /api/runs): every workflow and loop run in one
  *                list, one status vocabulary.
  *   Workflows  — the existing WorkflowsView (recipes, schedules, config).
+ *   Routines   — recurring agent tasks outside a repo, with Run now.
  *   Loops      — the Loops 2.0 run list + control surface (LoopsView).
  *
  * Above the tabs, a needs-attention banner surfaces loop runs waiting on a
@@ -19,16 +20,17 @@
  */
 
 import { useState, useEffect, useCallback } from 'react'
-import { IconSparkles, IconRefresh, IconAlertTriangle, IconListDetails, IconExternalLink, IconRobotFace, IconServer } from '@tabler/icons-react'
+import { IconSparkles, IconRefresh, IconAlertTriangle, IconListDetails, IconExternalLink, IconRobotFace, IconServer, IconCalendarRepeat } from '@tabler/icons-react'
 import { WorkflowsView } from './WorkflowsView'
 import { LoopsView } from './LoopsView'
 import { DeploymentsView } from './DeploymentsView'
+import { RoutinesView } from './RoutinesView'
 import { listLoopRuns, type LoopRun } from '../lib/loopsApi'
 import { listUnifiedRuns, type UnifiedRun, type UnifiedRunStatus } from '../lib/runsApi'
 import { subscribeWorkflowEvents } from '../lib/workflowEvents'
 import { formatTime } from '../lib/workflowHelpers'
 
-export type AutomationsTab = 'all' | 'workflows' | 'loops' | 'deployments'
+export type AutomationsTab = 'all' | 'workflows' | 'routines' | 'loops' | 'deployments'
 
 interface Props {
   /** Auth token for REST API calls. */
@@ -42,6 +44,7 @@ interface Props {
 const TABS: { id: AutomationsTab; label: string; icon: typeof IconSparkles }[] = [
   { id: 'all', label: 'All runs', icon: IconListDetails },
   { id: 'workflows', label: 'Workflows', icon: IconSparkles },
+  { id: 'routines', label: 'Routines', icon: IconCalendarRepeat },
   { id: 'loops', label: 'Loops', icon: IconRefresh },
   { id: 'deployments', label: 'Deployments', icon: IconServer },
 ]
@@ -139,12 +142,12 @@ export function AutomationsView({ token, initialTab, onNavigateToSession }: Prop
   return (
     <div className="flex h-full flex-col overflow-hidden">
       {/* Tab strip */}
-      <div className="flex items-center gap-1 border-b border-edge px-3 py-1.5">
+      <div className="flex items-center gap-1 overflow-x-auto border-b border-edge px-3 py-1.5">
         {TABS.map(({ id, label, icon: Icon }) => (
           <button
             key={id}
             onClick={() => { setTab(id) }}
-            className={`flex items-center gap-1.5 rounded-control px-2.5 py-1 text-body transition-colors ${
+            className={`flex flex-shrink-0 items-center gap-1.5 whitespace-nowrap rounded-control px-2.5 py-1 text-body transition-colors ${
               tab === id ? 'bg-accent-9/30 text-accent-2' : 'text-ink-muted hover:text-ink hover:bg-surface-raised'
             }`}
           >
@@ -153,7 +156,7 @@ export function AutomationsView({ token, initialTab, onNavigateToSession }: Prop
           </button>
         ))}
         {attention.length > 0 && tab !== 'loops' && (
-          <span className="ml-auto flex items-center gap-1 text-meta text-warning-3">
+          <span className="ml-auto flex flex-shrink-0 items-center gap-1 whitespace-nowrap text-meta text-warning-3">
             <IconAlertTriangle size={14} stroke={2} />
             {attention.length} waiting on you
           </span>
@@ -238,6 +241,8 @@ export function AutomationsView({ token, initialTab, onNavigateToSession }: Prop
           </div>
         ) : tab === 'workflows' ? (
           <WorkflowsView token={token} onNavigateToSession={onNavigateToSession} />
+        ) : tab === 'routines' ? (
+          <RoutinesView token={token} onNavigateToSession={onNavigateToSession} />
         ) : tab === 'deployments' ? (
           <DeploymentsView token={token} />
         ) : (
