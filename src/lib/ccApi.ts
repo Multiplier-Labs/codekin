@@ -294,6 +294,25 @@ export async function putPrefs(token: string, patch: Record<string, unknown>): P
   await api(`/api/settings/prefs`, { method: 'PUT', token, body: { patch }, parse: 'none', error: 'Failed to save preferences' })
 }
 
+/** The user's timezone: the stored zone (null until set), what routines use now, and the server's zone. */
+export interface UserTimeZone {
+  timeZone: string | null
+  effective: string
+  serverTimeZone: string
+}
+
+/**
+ * Store the user's timezone. With `onlyIfUnset` an existing choice wins, so
+ * the browser can fill the setting in without overriding the user. Resolves
+ * to null on servers without the endpoint.
+ */
+export async function putTimeZone(token: string, timeZone: string, onlyIfUnset = false): Promise<UserTimeZone | null> {
+  const res = await apiSend(`/api/settings/timezone`, { method: 'PUT', token, body: { timeZone, onlyIfUnset } })
+  if (res.status === 404) return null
+  if (!res.ok) throw await failure(res, { error: 'Failed to save the timezone' })
+  return readJson<UserTimeZone>(res)
+}
+
 /** Get the worktree branch prefix setting. */
 export async function getWorktreePrefix(token: string): Promise<string> {
   return (await api<{ prefix: string }>(`/api/settings/worktree-prefix`, { token, error: 'Failed to get worktree prefix' })).prefix

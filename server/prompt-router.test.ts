@@ -262,6 +262,27 @@ describe('PromptRouter', () => {
       expect(router.resolveAutoApproval(session, 'Bash', {})).toBe('headless')
     })
 
+    it('matches MCP server wildcards in allowedTools, and nothing outside that server', () => {
+      session.allowedTools = ['mcp__notes__*', 'mcp__chat__get_*']
+      expect(router.resolveAutoApproval(session, 'mcp__notes__edit_document', {})).toBe('session')
+      expect(router.resolveAutoApproval(session, 'mcp__chat__get_conversation', {})).toBe('session')
+      expect(router.resolveAutoApproval(session, 'mcp__chat__prepare_send', {})).toBe('prompt')
+      expect(router.resolveAutoApproval(session, 'mcp__notesx__read', {})).toBe('prompt')
+      expect(router.resolveAutoApproval(session, 'WebFetch', {})).toBe('prompt')
+    })
+
+    it('never treats a non-MCP wildcard as a match', () => {
+      session.allowedTools = ['*', 'Web*']
+      expect(router.resolveAutoApproval(session, 'WebFetch', {})).toBe('prompt')
+    })
+
+    it('returns "prompt" (never headless) for a routine session with no clients', () => {
+      session.source = 'routine'
+      session.clients = new Set() as any
+      expect(router.resolveAutoApproval(session, 'Bash', { command: 'curl https://example.com' })).toBe('prompt')
+      expect(router.resolveAutoApproval(session, 'mcp__chat__prepare_send', {})).toBe('prompt')
+    })
+
     it('returns "prompt" for manual session with no clients', () => {
       session.source = 'manual'
       session.clients = new Set() as any

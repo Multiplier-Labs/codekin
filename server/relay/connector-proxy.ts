@@ -48,6 +48,8 @@ export const ALLOWED_GET_PREFIXES = [
   '/api/workflows',
   '/api/loops',
   '/api/runs',
+  // Routines (recurring agent tasks outside a repo): list, runs, revisions.
+  '/api/routines',
   // Same for the Deployments tab: listing the registry, reading probe samples
   // and discovering what the machine runs all happen over REST.
   '/api/deployments',
@@ -87,6 +89,8 @@ export const ALLOWED_MUTATION_PREFIXES = [
   // it is a read model, so widening it here would grant nothing.
   '/api/workflows',
   '/api/loops',
+  // Creating, editing, triggering and cancelling routines. Owner-only.
+  '/api/routines',
   // Adding, editing and removing monitored deployments. Owner-only like the
   // rest of this list — grantees never reach it (see GRANTEE_ROUTES).
   '/api/deployments',

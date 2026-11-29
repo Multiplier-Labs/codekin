@@ -14,7 +14,7 @@
 import { useState, useEffect } from 'react'
 import {
   IconPlus, IconShieldCheck, IconArchive, IconFileText,
-  IconRobot, IconSparkles, IconPencil, IconGitBranch, IconRobotFace, IconTrash, IconShare, IconHeartbeat, IconHandStop,
+  IconRobot, IconSparkles, IconPencil, IconGitBranch, IconRobotFace, IconCalendarRepeat, IconTrash, IconShare, IconHeartbeat, IconHandStop,
   IconLayoutSidebarRight,
 } from '@tabler/icons-react'
 import type { Session, PlaceKind } from '../types'
@@ -103,6 +103,8 @@ function OriginGlyph({ source }: { source?: string }) {
     ? [IconRobot, 'Started by a webhook']
     : source === 'orchestrator' || source === 'agent'
     ? [IconRobotFace, 'Started by an agent']
+    : source === 'routine'
+    ? [IconCalendarRepeat, 'Started by a routine']
     : [null, '']
   if (!Icon) return null
   return (

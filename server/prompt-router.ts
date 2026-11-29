@@ -843,6 +843,14 @@ export class PromptRouter {
       // Simple tool name match: 'WebFetch', 'Read', etc.
       if (pattern === toolName) return true
 
+      // MCP prefix match: 'mcp__notes__*' (a whole server) or
+      // 'mcp__notes__get_*'. Only MCP names take a wildcard, and only
+      // after the server part, so a pattern can never cover built-in tools.
+      if (pattern.endsWith('*') && /^mcp__[A-Za-z0-9_-]+__/.test(pattern)) {
+        if (toolName.startsWith('mcp__') && toolName.startsWith(pattern.slice(0, -1))) return true
+        continue
+      }
+
       // Parameterized match: 'Bash(curl:*)' → toolName=Bash, command starts with 'curl'
       const match = pattern.match(/^(\w+)\(([^:]+):\*\)$/)
       if (match) {

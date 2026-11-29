@@ -382,6 +382,24 @@ Keys must be camelCase identifiers, and the stored blob is capped at 256 KB (413
 **Request body:** `{ "patch": { "sidebarWidth": 300, "activeSessionId": null } }`
 **Response:** `{ "prefs": { ... } }`
 
+### `GET /api/settings/timezone`
+
+The user's timezone. Routines that don't pin their own zone follow it (see
+[ROUTINES-SPEC.md](./ROUTINES-SPEC.md#timezone)). It is stored in the `settings` table
+(`user_timezone`).
+
+**Response:** `{ "timeZone": "Europe/Berlin" | null, "effective": "Europe/Berlin", "serverTimeZone": "UTC" }`.
+`timeZone` is null until set; `effective` is what routines use (the stored zone, else the server's).
+
+### `PUT /api/settings/timezone`
+
+Store an IANA zone. With `onlyIfUnset: true` a stored zone wins; the web app sends this on
+load to fill the setting in from the browser. A change reschedules every routine that follows
+the setting.
+
+**Request body:** `{ "timeZone": "Europe/Berlin", "onlyIfUnset": false }`
+**Response:** the `GET` shape plus `"changed": boolean`. 400 for a zone the runtime does not know.
+
 ---
 
 ## Directory Browsing
@@ -643,6 +661,54 @@ Remove a repo workflow configuration.
 **Response:** `{ "config": WorkflowConfig }`
 
 ---
+
+## Routines
+
+Recurring agent tasks outside a repo: a prompt on a schedule, optionally followed by delayed
+follow-up steps (see [ROUTINES-SPEC.md](./ROUTINES-SPEC.md)). Mounted at `/api/routines/`;
+user token only (not Joe's). Errors: 400 validation (with the reason), 404 unknown id, 409 a
+state conflict (already running, step not waiting) or a stale `expectedRevision` (with
+`currentRevision`).
+
+| Endpoint | Purpose |
+| --- | --- |
+| `GET /api/routines` | `{ routines }`, each with `timeZone` (effective) and `followsUserTimeZone` |
+| `POST /api/routines` | Create from a routine definition (below); 201 `{ routine }` |
+| `GET /api/routines/:id` | `{ routine }` |
+| `PATCH /api/routines/:id` | `{ patch, expectedRevision? }`: partial definition, merged and revalidated; a new revision |
+| `DELETE /api/routines/:id` | Hide the routine and cancel its waiting follow-ups; runs, revisions and its folder are kept |
+| `GET /api/routines/:id/revisions` | Every definition it has had, newest first |
+| `POST /api/routines/:id/trigger` | Run now (disabled routines too); 201 `{ run }` |
+| `GET /api/routines/:id/runs?limit=` | `{ runs }`, newest first, each with its steps |
+| `GET /api/routines/runs/:runId` | `{ run }` |
+| `POST /api/routines/runs/:runId/steps/:stepId/run-now` | Start a waiting step now |
+| `POST /api/routines/runs/:runId/steps/:stepId/skip` | Skip a waiting step; the run ends |
+| `POST /api/routines/runs/:runId/cancel` | Stop a running step's agent and cancel the rest |
+
+A routine definition (only `name`, `schedule.cron` and `steps` are required):
+
+```json
+{
+  "name": "Weekly team survey",
+  "enabled": true,
+  "schedule": { "cron": "0 9 * * 1", "timezone": null },
+  "catchUp": "collapse",
+  "maxLateMinutes": 720,
+  "harness": "claude",
+  "model": "claude-opus-5-5",
+  "steps": [
+    { "id": "main", "prompt": "Pick two open async items and prepare a survey post for the team channel." },
+    { "id": "follow-up", "after": "1d", "at": "09:00", "prompt": "Read the replies, summarise the decisions and record them." }
+  ],
+  "toolPolicy": { "allow": ["mcp__notes__*", "mcp__chat__get_conversation"] },
+  "stepTimeoutMinutes": 30
+}
+```
+
+Live updates ride the `workflow_event` WS message with `engine: "routine"`, `kind` set to the
+routine id and `eventType` one of `routine_changed`, `run_started`, `step_started`,
+`step_needs_you`, `step_resumed`, `step_succeeded`, `step_failed`, `step_skipped`,
+`run_finished`, `fire_held`.
 
 ## Loops
 

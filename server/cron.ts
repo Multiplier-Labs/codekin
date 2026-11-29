@@ -105,3 +105,165 @@ export function isValidCron(expr: string): boolean {
     })
   })
 }
+
+// ---------------------------------------------------------------------------
+// Time-zone-aware matching (routines, docs/ROUTINES-SPEC.md "Timezone")
+//
+// The functions above read the server's local clock. These evaluate an
+// expression against the wall clock of an IANA time zone, with defined DST
+// behaviour: a wall-clock time that does not exist (spring forward) fires at
+// the first valid minute after it, and one that occurs twice (fall back)
+// fires once, on its first occurrence.
+// ---------------------------------------------------------------------------
+
+/** Wall-clock fields of an instant in some zone (month 1-12, dow 0 = Sunday). */
+export interface WallClock {
+  year: number
+  month: number
+  day: number
+  hour: number
+  minute: number
+}
+
+const formatters = new Map<string, Intl.DateTimeFormat>()
+
+function formatterFor(timeZone: string): Intl.DateTimeFormat {
+  let f = formatters.get(timeZone)
+  if (!f) {
+    f = new Intl.DateTimeFormat('en-US', {
+      timeZone, hourCycle: 'h23',
+      year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric',
+    })
+    formatters.set(timeZone, f)
+  }
+  return f
+}
+
+/** True when `timeZone` is an IANA zone this runtime knows (e.g. "Europe/Berlin", "UTC"). */
+export function isValidTimeZone(timeZone: unknown): timeZone is string {
+  if (typeof timeZone !== 'string' || !timeZone || timeZone.length > 64) return false
+  try {
+    formatterFor(timeZone)
+    return true
+  } catch {
+    return false
+  }
+}
+
+/** The zone the server process runs in. */
+export function serverTimeZone(): string {
+  return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
+}
+
+/** The wall clock of `date` in `timeZone`. */
+export function wallClockIn(date: Date, timeZone: string): WallClock {
+  const parts: Record<string, number> = {}
+  for (const p of formatterFor(timeZone).formatToParts(date)) {
+    if (p.type !== 'literal') parts[p.type] = Number(p.value)
+  }
+  return { year: parts.year, month: parts.month, day: parts.day, hour: parts.hour % 24, minute: parts.minute }
+}
+
+/** A wall clock as a naive millisecond count (the wall clock read as if it were UTC). */
+function wallMs(w: WallClock): number {
+  return Date.UTC(w.year, w.month - 1, w.day, w.hour, w.minute)
+}
+
+function wallFromMs(ms: number): WallClock {
+  const d = new Date(ms)
+  return { year: d.getUTCFullYear(), month: d.getUTCMonth() + 1, day: d.getUTCDate(), hour: d.getUTCHours(), minute: d.getUTCMinutes() }
+}
+
+/** Offset of `timeZone` from UTC at `date`, in milliseconds (Berlin in winter: +3 600 000). */
+function offsetMs(date: Date, timeZone: string): number {
+  const minute = Math.floor(date.getTime() / 60_000) * 60_000
+  return wallMs(wallClockIn(new Date(minute), timeZone)) - minute
+}
+
+interface ParsedCron { minute: Set<number>; hour: Set<number>; dom: Set<number>; month: Set<number>; dow: Set<number> }
+
+function parseCron(expression: string): ParsedCron | null {
+  if (!isValidCron(expression)) return null
+  const [minF, hourF, domF, monF, dowF] = expression.trim().split(/\s+/)
+  try {
+    return {
+      minute: new Set(parseCronField(minF, 0, 59)),
+      hour: new Set(parseCronField(hourF, 0, 23)),
+      dom: new Set(parseCronField(domF, 1, 31)),
+      month: new Set(parseCronField(monF, 1, 12)),
+      dow: new Set(parseCronField(dowF, 0, 6)),
+    }
+  } catch {
+    return null
+  }
+}
+
+function matchesWall(c: ParsedCron, ms: number): boolean {
+  const d = new Date(ms)
+  return c.minute.has(d.getUTCMinutes()) && c.hour.has(d.getUTCHours()) && c.dom.has(d.getUTCDate()) &&
+    c.month.has(d.getUTCMonth() + 1) && c.dow.has(d.getUTCDay())
+}
+
+/**
+ * The instant a wall-clock minute in `timeZone` first happens. A minute that
+ * occurs twice (fall back) resolves to its first occurrence; one that does
+ * not exist (spring forward) resolves to the first instant after the gap.
+ */
+export function instantOfWallClock(wall: WallClock, timeZone: string): Date {
+  const target = wallMs(wall)
+  // Every offset in play near the target: before, at and after any transition.
+  const offsets = new Set([-86_400_000, 0, 86_400_000].map(d => offsetMs(new Date(target + d), timeZone)))
+  const valid = [...offsets]
+    .map(off => target - off)
+    .filter(t => wallMs(wallClockIn(new Date(t), timeZone)) === target)
+    .sort((a, b) => a - b)
+  if (valid.length > 0) return new Date(valid[0])
+  // In a gap: binary-search the first minute whose wall clock is past the target.
+  const candidates = [...offsets].map(off => target - off).sort((a, b) => a - b)
+  let lo = candidates[0]
+  let hi = candidates[candidates.length - 1]
+  while (hi - lo > 60_000) {
+    const mid = Math.floor((lo + hi) / 2 / 60_000) * 60_000
+    if (wallMs(wallClockIn(new Date(mid), timeZone)) > target) hi = mid
+    else lo = mid
+  }
+  return new Date(hi)
+}
+
+/** Whether `date`'s wall clock in `timeZone` matches the expression (DST-unaware; see nextCronMatchInZone). */
+export function cronMatchesInZone(expression: string, date: Date, timeZone: string): boolean {
+  const c = parseCron(expression)
+  return c !== null && matchesWall(c, wallMs(wallClockIn(date, timeZone)))
+}
+
+/**
+ * The next fire time strictly after `after` for an expression evaluated on
+ * the wall clock of `timeZone`. Returns null for an invalid expression or one
+ * that never matches within a year.
+ */
+export function nextCronMatchInZone(expression: string, after: Date, timeZone: string): Date | null {
+  const c = parseCron(expression)
+  if (!c) return null
+  const afterMs = after.getTime()
+  // Scan wall-clock minutes (cheap arithmetic); resolve only matches to instants.
+  let w = wallMs(wallClockIn(after, timeZone)) + 60_000
+  const end = w + 366 * 86_400_000
+  while (w < end) {
+    const d = new Date(w)
+    if (!c.month.has(d.getUTCMonth() + 1) || !c.dom.has(d.getUTCDate()) || !c.dow.has(d.getUTCDay())) {
+      w = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1)
+      continue
+    }
+    if (!c.hour.has(d.getUTCHours())) {
+      w = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), d.getUTCHours() + 1)
+      continue
+    }
+    if (matchesWall(c, w)) {
+      const t = instantOfWallClock(wallFromMs(w), timeZone)
+      // A repeated minute already fired on its first occurrence counts as done.
+      if (t.getTime() > afterMs) return t
+    }
+    w += 60_000
+  }
+  return null
+}

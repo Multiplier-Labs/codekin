@@ -1,6 +1,7 @@
 # Routines: Recurring Agent Tasks Outside a Repo
 
-Status: spec, not implemented.
+Status: Phase 1 (engine, timezone, API) implemented; Phase 2 (UI) not started. API reference:
+[API-REFERENCE.md → Routines](./API-REFERENCE.md#routines).
 
 ## Goal
 
@@ -55,12 +56,12 @@ revision and a history row (`routine_revisions`), and each run records the revis
 | `id`, `name`, `enabled` | Identity; disabled routines keep their history |
 | `schedule.cron` | Standard 5-field cron, evaluated in the effective timezone (below) |
 | `schedule.timezone` | IANA zone, or `null` = follow the user's timezone (default) |
-| `catchUp` | `collapse` (default: one fire for any missed slots) or `skip` (drop fires missed by more than `maxLateMinutes`) |
+| `catchUp` | `collapse` (default: missed slots fire once, if no more than `maxLateMinutes` late) or `skip` (a fire more than 10 minutes late waits for the next slot) |
+| `maxLateMinutes` | Lateness limit for a collapsed fire and for follow-up steps, default 720 (12 h) |
 | `harness`, `model` | Agent that runs every step (Claude Code first, see Harnesses) |
 | `steps[]` | Ordered steps, see below. At least one |
 | `toolPolicy.allow[]` | Tool patterns auto-approved for this routine (same pattern syntax as session `allowedTools`) |
 | `stepTimeoutMinutes` | Per step, default 30 |
-| `notify` | `always` (default), `on-failure`, `never` |
 
 ### Step
 
@@ -80,8 +81,9 @@ A follow-up step runs only if the previous step succeeded. A failed step ends th
 - **User timezone setting.** A server-side setting (`user_timezone`, in the settings table
   beside the UI prefs) holds one IANA zone for the machine's user. When it is unset, the
   first authenticated client sends `Intl.DateTimeFormat().resolvedOptions().timeZone` and
-  the server stores it. The value is shown and editable in Settings → General. A client in
-  a different zone than the stored one shows a one-time hint ("Your device is in X,
+  the server stores it (`PUT /api/settings/timezone` with `onlyIfUnset`). Phase 2 shows it
+  in Settings → General, editable. A client in a different zone than the stored one shows a
+  one-time hint ("Your device is in X,
   routines run in Y — switch?"); it never changes the setting silently.
 - **Effective timezone** for a fire: `routine.schedule.timezone` → `user_timezone` → the
   server's zone. New routines save `timezone: null`, so they follow the user setting: a
@@ -161,8 +163,8 @@ auto-approval that `workflow` sessions have:
   folder.
 - Anything else: the approval prompt stays open (prompts are not auto-denied on disconnect),
   the step shows `needs-you`, and the user gets a "Routine X needs you" notification. The
-  prompt offers "Always allow for this routine", which adds the pattern to the routine's
-  allowlist as a new revision.
+  prompt's "Always allow" is stored in the approval registry for the routine's folder, so it
+  applies to that routine only (each routine has its own folder).
 - A step still waiting at its timeout fails with "waiting on approval", and the run ends.
 
 The routine editor helps build the allowlist: it lists the tools of the MCP servers the
@@ -177,9 +179,11 @@ that tool. The completion notification should carry any link the step's output n
 
 - Each step runs as a normal session, named `<routine name> · <step id>`, grouped under
   **Routines** in the sidebar, so the transcript is one click away. Finished routine
-  sessions are kept for the last 10 runs per routine, then archived.
+  sessions follow the general retention for background sessions.
 - Notifications use the existing session notification path: step succeeded (first line of
-  its output), step failed, needs you, step skipped after downtime. Respects `notify`.
+  its output), step failed, needs you. They follow the user's notification settings for
+  "needs your input" and "finished a turn". A fire held or a step skipped after downtime has no
+  session, so it is recorded on the routine (`lastHeldReason`) and the run (`error`) instead.
 
 ## Harnesses
 
@@ -190,7 +194,8 @@ when an allowlisted server is missing for the chosen harness.
 
 ## API
 
-Mounted at `/api/routines` (master Bearer token, same auth as `/api/workflows`):
+Mounted at `/api/routines` (the user's token only: unlike `/api/workflows`, Joe's token is refused,
+because a routine pre-approves tools for unattended sessions):
 
 | Endpoint | Purpose |
 | --- | --- |
@@ -201,7 +206,7 @@ Mounted at `/api/routines` (master Bearer token, same auth as `/api/workflows`):
 | `GET /:id/runs` · `GET /runs/:runId` | Run history / run with steps |
 | `POST /runs/:runId/steps/:stepId/run-now` · `…/skip` | Control a waiting step |
 | `POST /runs/:runId/cancel` | Cancel |
-| `GET /settings/timezone` · `PUT /settings/timezone` | User timezone (`{ timeZone }`, validated against `Intl.supportedValuesOf('timeZone')`) |
+| `GET /api/settings/timezone` · `PUT /api/settings/timezone` | User timezone (`{ timeZone, onlyIfUnset? }`, any IANA zone the runtime knows) |
 
 Live updates ride the `workflow_event` WS channel with `engine: 'routine'`.
 
@@ -213,17 +218,17 @@ A **Routines** tab in Automations:
   outcome, a "waiting: follow-up due Tue 09:00" chip.
 - Editor: name, schedule (presets: daily / weekdays / weekly on … at …, or raw cron), a
   timezone field showing "Your timezone (Europe/Berlin)" by default, harness + model,
-  steps with delays, tool allowlist, notify. "Run now" from the editor for testing.
+  steps with delays, tool allowlist. "Run now" from the editor for testing.
 - Run detail: steps on a timeline with status, links to their sessions, outputs.
 
 ## Phases
 
-1. **Engine + timezone.** `user_timezone` setting with auto-detect, timezone-aware cron,
+1. **Engine + timezone** (implemented). `user_timezone` setting with auto-detect, timezone-aware cron,
    `routines` / `routine_runs` / `routine_steps` tables, the dispatcher path, folder +
-   preamble, the `routine` session source and approval policy, API, notifications. Single
-   step plus one follow-up.
+   preamble, the `routine` session source and approval policy, API, notifications. Up to
+   five steps per routine.
 2. **UI.** Routines tab, editor with allowlist builder, run detail, Settings timezone field.
-3. **Later.** Multi-step chains, Joe tools (`list_routines`, `trigger_routine`), Codex and
+3. **Later.** Joe tools (`list_routines`, `trigger_routine`), Codex and
    OpenCode parity, file-defined routines (`~/.codekin/routines/*.md`) for review in git.
 
 ## Open questions

@@ -103,7 +103,7 @@ const API_RETRY_PATTERNS = [
 ]
 
 /** Sources that represent headless (non-interactive) sessions managed by their own lifecycles. */
-const HEADLESS_SOURCES = new Set(['webhook', 'workflow', 'stepflow', 'agent', 'orchestrator'])
+const HEADLESS_SOURCES = new Set(['webhook', 'workflow', 'stepflow', 'agent', 'orchestrator', 'routine'])
 
 /** Check whether a session is headless (webhook, workflow, stepflow, agent, orchestrator). */
 function isHeadlessSession(session: { source?: string }): boolean {
@@ -114,7 +114,7 @@ function isHeadlessSession(session: { source?: string }): boolean {
 export type SessionStopReason = 'stopped' | 'archived' | 'deleted'
 
 export interface CreateSessionOptions {
-  source?: 'manual' | 'webhook' | 'workflow' | 'stepflow' | 'orchestrator' | 'agent'
+  source?: 'manual' | 'webhook' | 'workflow' | 'stepflow' | 'orchestrator' | 'agent' | 'routine'
   id?: string
   groupDir?: string
   model?: string
@@ -1046,7 +1046,9 @@ export class SessionManager {
    * so a viewer who glanced at it does not leave it blocked.
    */
   private keepsPromptsWhenUnwatched(session: Session): boolean {
-    return session.source === 'manual' || session.source === 'agent'
+    // Routine steps run while nobody watches: their prompts wait for the
+    // user (who is notified) until the step's own timeout.
+    return session.source === 'manual' || session.source === 'agent' || session.source === 'routine'
   }
 
   /** Remove a WebSocket client from a session. Unattended sessions auto-deny pending prompts once the last client has been gone for a grace period. */
