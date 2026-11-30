@@ -709,7 +709,7 @@ describe('handleWsMessage', () => {
     })
 
     it('rejects an unknown provider', () => {
-      handleWsMessage({ type: 'set_provider', provider: 'gemini' } as unknown as WsClientMessage, ctx)
+      handleWsMessage({ type: 'set_provider', provider: 'llama' } as unknown as WsClientMessage, ctx)
 
       expect(ctx.sessions.setProvider).not.toHaveBeenCalled()
       expect(ctx.sent[0].type).toBe('error')

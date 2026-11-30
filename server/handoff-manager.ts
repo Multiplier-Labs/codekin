@@ -32,6 +32,7 @@ const HARNESS_LABELS: Record<CodingProvider, string> = {
   codex: 'Codex',
   opencode: 'OpenCode',
   grok: 'Grok Build',
+  gemini: 'Gemini CLI',
 }
 
 const DISTILL_SYSTEM_PROMPT =

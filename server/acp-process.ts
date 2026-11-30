@@ -232,6 +232,11 @@ export abstract class AcpProcess extends EventEmitter<ClaudeProcessEvents> imple
 
     this.proc.on('close', (code, signal) => {
       const wasAlive = this.alive
+      // Exiting before the handshake finished (bad flag, old CLI, crash):
+      // the pending initialize rejects after `alive` is cleared, so report it here.
+      if (wasAlive && !this.ready && this.stderrTail.trim()) {
+        this.emit('error', `${this.label} exited during startup (code ${code ?? signal}) — stderr: ${this.stderrTail.trim().slice(-300)}`)
+      }
       this.alive = false
       this.ready = false
       this.cleanupTimers()

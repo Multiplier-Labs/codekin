@@ -76,10 +76,10 @@ export function providerLabel(provider: CodingProvider): string {
 /**
  * Harnesses that may run unattended — Agent Joe, its delegated sessions, and
  * workflows.
- * Grok is excluded until its unattended behaviour is verified; keep in sync
- * with AGENT_PROVIDERS in server/types.ts.
+ * Grok and Gemini are excluded until their unattended behaviour is verified;
+ * keep in sync with AGENT_PROVIDERS in server/types.ts.
  */
-export type AgentProvider = Exclude<CodingProvider, 'grok'>
+export type AgentProvider = Exclude<CodingProvider, 'grok' | 'gemini'>
 export const AGENT_PROVIDER_IDS: readonly CodingProvider[] = ['claude', 'opencode', 'codex'] satisfies AgentProvider[]
 
 /** One reasoning-effort level a model accepts. */

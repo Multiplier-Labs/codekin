@@ -28,12 +28,14 @@ export type {
 
 
 /** Allow-list for server-side validation of client-supplied provider names. */
-export const VALID_PROVIDERS = new Set<CodingProvider>(['claude', 'opencode', 'codex', 'grok'])
+export const VALID_PROVIDERS = new Set<CodingProvider>(['claude', 'opencode', 'codex', 'grok', 'gemini'])
 
 /**
  * Harnesses that may run unattended — Agent Joe, its child sessions, and
- * workflows. Grok is excluded until its unattended permission behaviour and
- * MCP access to Codekin are verified (docs/GROK-BUILD-INTEGRATION-SPEC.md § Handoff, utilities, …).
+ * workflows. Grok and Gemini are excluded until their unattended permission
+ * behaviour and MCP access to Codekin are verified
+ * (docs/GROK-BUILD-INTEGRATION-SPEC.md § Handoff, utilities, …;
+ * docs/GEMINI-CLI-INTEGRATION.md).
  */
 export const AGENT_PROVIDERS = new Set<CodingProvider>(['claude', 'opencode', 'codex'])
 

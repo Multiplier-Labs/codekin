@@ -19,8 +19,9 @@ export type PermissionMode = 'default' | 'acceptEdits' | 'plan' | 'bypassPermiss
  * - 'opencode': OpenCode server (HTTP REST + SSE)
  * - 'codex': OpenAI Codex CLI (subprocess, `codex app-server` JSON-RPC on stdin/stdout)
  * - 'grok': Grok Build CLI (subprocess, `grok agent stdio` ACP JSON-RPC on stdin/stdout)
+ * - 'gemini': Gemini CLI (subprocess, `gemini --acp` ACP JSON-RPC on stdin/stdout)
  */
-export type CodingProvider = 'claude' | 'opencode' | 'codex' | 'grok'
+export type CodingProvider = 'claude' | 'opencode' | 'codex' | 'grok' | 'gemini'
 
 /** A tracked task item from Claude's TodoWrite tool. */
 export interface TaskItem {
@@ -134,7 +135,7 @@ export type WsClientMessage =
  * `webhook_event` and `workflow_event` are broadcast to all clients, not session-scoped.
  */
 export type WsServerMessage =
-  | { type: 'connected'; connectionId: string; claudeAvailable: boolean; claudeVersion: string; apiKeySet: boolean; codexAvailable?: boolean; codexAuthenticated?: boolean; openCodeAvailable?: boolean; grokAvailable?: boolean; grokAuthenticated?: boolean }
+  | { type: 'connected'; connectionId: string; claudeAvailable: boolean; claudeVersion: string; apiKeySet: boolean; codexAvailable?: boolean; codexAuthenticated?: boolean; openCodeAvailable?: boolean; grokAvailable?: boolean; grokAuthenticated?: boolean; geminiAvailable?: boolean; geminiAuthenticated?: boolean }
   | { type: 'session_created'; sessionId: string; sessionName: string; workingDir: string; provider?: CodingProvider; model?: string; effort?: string }
   /**
    * `outputBuffer` is the newest part of the history, capped by size.
