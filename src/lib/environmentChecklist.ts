@@ -40,6 +40,7 @@ const INSTALL_HINTS: Record<string, string> = {
   codex: 'install the Codex CLI, then run `codex login`',
   opencode: 'install the OpenCode CLI',
   grok: 'curl -fsSL https://x.ai/cli/install.sh | bash, then run `grok login`',
+  gemini: 'npm install -g @google/gemini-cli@latest, then run `gemini` once to sign in',
 }
 
 function ghRow(env: ChecklistEnv): ChecklistRow {

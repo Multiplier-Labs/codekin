@@ -33,6 +33,7 @@ import { useGlobalKeyBindings } from './hooks/useGlobalKeyBindings'
 import { useOpenCodeModelSync } from './hooks/useOpenCodeModelSync'
 import { useCodexModelSync } from './hooks/useCodexModelSync'
 import { useGrokModelSync } from './hooks/useGrokModelSync'
+import { useGeminiModelSync } from './hooks/useGeminiModelSync'
 import { useOpenCodeCommands } from './hooks/useOpenCodeCommands'
 import { useProviderValidation } from './hooks/useProviderValidation'
 import { buildSlashCommandList, buildOpenCodeSlashCommandList } from './lib/slashCommands'
@@ -379,6 +380,8 @@ function AppMain({ onSwitchMachine, onDisconnectMachine }: AppProps) {
           openCodeAvailable: msg.openCodeAvailable ?? false,
           grokAvailable: msg.grokAvailable ?? false,
           grokAuthenticated: msg.grokAuthenticated ?? false,
+          geminiAvailable: msg.geminiAvailable ?? false,
+          geminiAuthenticated: msg.geminiAuthenticated ?? false,
         })
       }
     },
@@ -401,6 +404,7 @@ function AppMain({ onSwitchMachine, onDisconnectMachine }: AppProps) {
   const [openCodeDisabled, setOpenCodeDisabled] = useState(false)
   const [codexDisabled, setCodexDisabled] = useState(false)
   const [grokDisabled, setGrokDisabled] = useState(false)
+  const [geminiDisabled, setGeminiDisabled] = useState(false)
   // Derive the active session's provider (falls back to the default for new
   // sessions). The orchestrator session is not in the sidebar sessions list,
   // so its provider comes from the session_joined sync — without this the
@@ -452,6 +456,13 @@ function AppMain({ onSwitchMachine, onDisconnectMachine }: AppProps) {
     setModel,
     grokDisabled,
   })
+  const { geminiModels, geminiConnected, setGeminiConnected, reconnect: reconnectGemini } = useGeminiModelSync({
+    token: settings.token,
+    activeSessionProvider: syncProvider,
+    currentModel,
+    setModel,
+    geminiDisabled,
+  })
   const { claudeModels } = useClaudeModelSync({
     token: settings.token,
     currentModel,
@@ -460,6 +471,7 @@ function AppMain({ onSwitchMachine, onDisconnectMachine }: AppProps) {
   const availableModels = activeSessionProvider === 'opencode' ? openCodeModels
     : activeSessionProvider === 'codex' ? codexModels
     : activeSessionProvider === 'grok' ? grokModels
+    : activeSessionProvider === 'gemini' ? geminiModels
     : claudeModels
 
   // Debounced change-summary request for the joined session (cheap git status + commit count).
@@ -605,7 +617,7 @@ function AppMain({ onSwitchMachine, onDisconnectMachine }: AppProps) {
     [activeSessionProvider, openCodeCommands, allCommands],
   )
 
-  // Wrap setModel to also remember the OpenCode / Codex / Grok model choice.
+  // Wrap setModel to also remember the OpenCode / Codex / Grok / Gemini model choice.
   // A model the user has picked an effort for gets that effort back in the
   // same restart; Codex models otherwise get their advertised default named
   // explicitly, because clearing an override doesn't reset a Codex thread.
@@ -622,6 +634,8 @@ function AppMain({ onSwitchMachine, onDisconnectMachine }: AppProps) {
       setPref('codexModel', model)
     } else if (activeSessionProvider === 'grok') {
       setPref('grokModel', model)
+    } else if (activeSessionProvider === 'gemini') {
+      setPref('geminiModel', model)
     }
   }, [setModel, activeSessionProvider, availableModels])
 
@@ -1061,6 +1075,20 @@ function AppMain({ onSwitchMachine, onDisconnectMachine }: AppProps) {
     }
   }, [grokDisabled, activeSessionProvider, activeSessionId, leaveSession, reconnectGrok, setGrokConnected])
 
+  const handleToggleGemini = useCallback(() => {
+    if (geminiDisabled) {
+      setGeminiDisabled(false)
+      reconnectGemini()
+    } else {
+      setGeminiDisabled(true)
+      setGeminiConnected(false)
+      // Leave the current session if it's a Gemini session
+      if (activeSessionProvider === 'gemini' && activeSessionId) {
+        leaveSession()
+      }
+    }
+  }, [geminiDisabled, activeSessionProvider, activeSessionId, leaveSession, reconnectGemini, setGeminiConnected])
+
   const activeSession = sessions.find(s => s.id === activeSessionId)
   const activeSessionName = activeSession?.name ?? null
   const activeRepoName = activeRepo?.name ?? activeWorkingDir?.split('/').pop() ?? null
@@ -1142,6 +1170,9 @@ function AppMain({ onSwitchMachine, onDisconnectMachine }: AppProps) {
         grokConnected={grokConnected}
         grokDisabled={grokDisabled}
         onToggleGrok={handleToggleGrok}
+        geminiConnected={geminiConnected}
+        geminiDisabled={geminiDisabled}
+        onToggleGemini={handleToggleGemini}
         view={view}
         onSelectSession={(id) => { docsBrowser.close(); if (view === 'orchestrator' || view === 'tasks' || view === 'maintenance') navigate(`/s/${id}`); handleSelectSession(id) }}
         onDeleteSession={handleDeleteSession}
@@ -1479,6 +1510,7 @@ function AppMain({ onSwitchMachine, onDisconnectMachine }: AppProps) {
             openCodeConnected={activeSessionProvider === 'opencode' ? (openCodeDisabled ? false : openCodeConnected) : null}
             codexConnected={activeSessionProvider === 'codex' ? (codexDisabled ? false : codexConnected) : null}
             grokConnected={activeSessionProvider === 'grok' ? (grokDisabled ? false : grokConnected) : null}
+            geminiConnected={activeSessionProvider === 'gemini' ? (geminiDisabled ? false : geminiConnected) : null}
             claudeDisabled={activeSessionProvider === 'claude' && claudeDisabled}
             joe={{
               token: settings.token,

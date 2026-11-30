@@ -36,6 +36,7 @@ export interface Prefs {
   claudeModel: string
   codexModel: string
   grokModel: string
+  geminiModel: string
   opencodeModel: string
   /** Reasoning effort picked per model ID; absent = the harness default. */
   modelEfforts: Record<string, string>

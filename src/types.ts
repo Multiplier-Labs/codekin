@@ -66,6 +66,7 @@ export const PROVIDERS: { id: CodingProvider; label: string; description: string
   { id: 'opencode', label: 'OpenCode', description: 'OpenCode server (multi-provider)' },
   { id: 'codex', label: 'Codex', description: 'OpenAI Codex CLI (ChatGPT subscription)' },
   { id: 'grok', label: 'Grok', description: 'Grok Build CLI (SpaceXAI)' },
+  { id: 'gemini', label: 'Gemini', description: 'Google Gemini CLI' },
 ]
 
 /** One spelling per harness, shared with the sidebar mark — see PROVIDERS. */

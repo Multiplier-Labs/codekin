@@ -399,7 +399,7 @@ describe('InputBar draft agent picker', () => {
   it('lists the agents as one segmented row and the models below it', async () => {
     const onProviderChange = await renderDraft()
     const radios = Array.from(container.querySelectorAll('[role="radiogroup"][aria-label="Agent"] [role="radio"]'))
-    expect(radios.map(r => r.textContent)).toEqual(['Claude', 'OpenCode', 'Codex', 'Grok'])
+    expect(radios.map(r => r.textContent)).toEqual(['Claude', 'OpenCode', 'Codex', 'Grok', 'Gemini'])
     expect(radios[0].getAttribute('aria-checked')).toBe('true')
     // Every model is reachable without scrolling past the agents.
     const buttons = Array.from(container.querySelectorAll('button')).map(b => b.textContent ?? '')

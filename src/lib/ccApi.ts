@@ -588,6 +588,25 @@ export async function fetchGrokModels(
   return readJson<{ models: GrokModelEntry[] }>(res)
 }
 
+/** A model from /api/gemini/models. */
+export interface GeminiModelEntry {
+  id: string
+  name: string
+  description?: string
+  isDefault?: boolean
+  efforts?: { id: string; description?: string }[]
+  defaultEffort?: string
+}
+
+/** Fetch available models from Gemini CLI (via a short-lived ACP session/new). */
+export async function fetchGeminiModels(
+  token: string,
+): Promise<{ models: GeminiModelEntry[] }> {
+  const res = await send(`/api/gemini/models`, { token })
+  if (!res.ok) return { models: [] }
+  return readJson<{ models: GeminiModelEntry[] }>(res)
+}
+
 /** Fetch the OpenCode command list (slash commands / skills / MCP prompts). */
 export async function fetchOpenCodeCommands(
   token: string,

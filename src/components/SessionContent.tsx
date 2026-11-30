@@ -192,6 +192,8 @@ export interface SessionContentProps {
   codexConnected: boolean | null
   /** null = not a Grok session, true = connected, false = not connected */
   grokConnected: boolean | null
+  /** null = not a Gemini session, true = connected, false = not connected */
+  geminiConnected: boolean | null
   /** Whether Claude Code connection has been disabled by the user. */
   claudeDisabled?: boolean
   /** Agent Joe in this session: attributed messages and live task cards. */
@@ -266,6 +268,7 @@ export function SessionContent({
   openCodeConnected,
   codexConnected,
   grokConnected,
+  geminiConnected,
   claudeDisabled,
   joe,
   controllerOwner = 'user',
@@ -277,7 +280,8 @@ export function SessionContent({
   const isOpenCodeDisconnected = openCodeConnected === false
   const isCodexDisconnected = codexConnected === false
   const isGrokDisconnected = grokConnected === false
-  const isProviderDisabled = claudeDisabled || isOpenCodeDisconnected || isCodexDisconnected || isGrokDisconnected
+  const isGeminiDisconnected = geminiConnected === false
+  const isProviderDisabled = claudeDisabled || isOpenCodeDisconnected || isCodexDisconnected || isGrokDisconnected || isGeminiDisconnected
 
   const { show: showChangesButton, count: changesCount, detail: changesDetail } = changesButtonState(hasFileChanges, changeSummary)
   // Older servers send no place; then nothing changes.
@@ -382,6 +386,19 @@ export function SessionContent({
           </div>
         )}
 
+        {/* Gemini not connected banner */}
+        {isGeminiDisconnected && !claudeDisabled && (
+          <div className="absolute inset-0 flex items-center justify-center z-10 bg-page/90">
+            <div className="flex flex-col items-center gap-3 text-center px-6 max-w-md">
+              <div className="text-body font-medium text-ink">Gemini is not connected</div>
+              <p className="text-body text-ink-muted">
+                Install Gemini CLI 0.71 or newer with <code className="bg-surface-raised px-1.5 py-0.5 rounded-control text-meta">npm install -g @google/gemini-cli@latest</code>
+                {' '}and sign in by running <code className="bg-surface-raised px-1.5 py-0.5 rounded-control text-meta">gemini</code> once on the host (or set <code className="bg-surface-raised px-1.5 py-0.5 rounded-control text-meta">GEMINI_API_KEY</code>).
+              </p>
+            </div>
+          </div>
+        )}
+
         {!contextBar && sessionActions && (
           <div className="absolute top-3 right-3 z-10 flex max-w-[70%] items-center gap-2">{sessionActions}</div>
         )}
@@ -458,7 +475,7 @@ export function SessionContent({
         onInterrupt={isProcessing ? onInterrupt : undefined}
         isWaiting={!!activePrompt}
         disabled={disabled || isProviderDisabled}
-        placeholder={claudeDisabled ? 'Claude Code is disabled' : isOpenCodeDisconnected ? 'OpenCode is not connected' : isCodexDisconnected ? 'Codex is not connected' : isGrokDisconnected ? 'Grok is not connected' : contextPlaceholder(canvasContext?.attachments)}
+        placeholder={claudeDisabled ? 'Claude Code is disabled' : isOpenCodeDisconnected ? 'OpenCode is not connected' : isCodexDisconnected ? 'Codex is not connected' : isGrokDisconnected ? 'Grok is not connected' : isGeminiDisconnected ? 'Gemini is not connected' : contextPlaceholder(canvasContext?.attachments)}
         contextSlot={canvasContext && <ComposerContextChips attachments={canvasContext.attachments} onRemove={canvasContext.onRemove} />}
         hasContext={!!canvasContext?.attachments.length}
         onSelectInCanvas={onSelectInCanvas}

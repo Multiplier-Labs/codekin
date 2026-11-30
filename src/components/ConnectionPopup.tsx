@@ -1,6 +1,6 @@
 /**
  * ConnectionPopup — shows which machine the app is talking to, plus the status
- * of the Claude Code, OpenCode, Codex, and Grok connections on it, with toggle
+ * of the Claude Code, OpenCode, Codex, Grok, and Gemini connections on it, with toggle
  * buttons to temporarily disable/enable each.
  */
 
@@ -33,6 +33,12 @@ interface Props {
   grokDisabled: boolean
   /** Toggle Grok connection on/off. */
   onToggleGrok: () => void
+  /** Gemini connection state: true=connected, false=disconnected, null=unknown/not configured. */
+  geminiConnected: boolean | null
+  /** Whether Gemini connection is disabled by the user. */
+  geminiDisabled: boolean
+  /** Toggle Gemini connection on/off. */
+  onToggleGemini: () => void
   /** Close the popup. */
   onClose: () => void
 }
@@ -54,6 +60,9 @@ export function ConnectionPopup({
   grokConnected,
   grokDisabled,
   onToggleGrok,
+  geminiConnected,
+  geminiDisabled,
+  onToggleGemini,
   onClose,
 }: Props) {
   const ref = useRef<HTMLDivElement>(null)
@@ -93,6 +102,13 @@ export function ConnectionPopup({
   const grokLabel = grokDisabled
     ? 'Disabled'
     : grokConnected === true ? 'Connected' : grokConnected === false ? 'Run `grok login` on the host' : 'Not configured'
+
+  const geminiDotColor = geminiDisabled
+    ? 'bg-ink-faint'
+    : geminiConnected === true ? 'bg-success-7' : geminiConnected === false ? 'bg-error-7' : 'bg-ink-faint'
+  const geminiLabel = geminiDisabled
+    ? 'Disabled'
+    : geminiConnected === true ? 'Connected' : geminiConnected === false ? 'Run `gemini` on the host to sign in' : 'Not configured'
 
   // Where this browser is pointed: the local host, or the paired machine and
   // the control plane it is reached through.
@@ -192,6 +208,25 @@ export function ConnectionPopup({
           }`}
         >
           {grokDisabled ? 'Enable' : 'Disable'}
+        </button>
+      </div>
+
+      {/* Gemini */}
+      <div className="px-3 py-2.5 flex items-center gap-2 border-t border-edge">
+        <StatusDot color={geminiDotColor} />
+        <div className="flex-1 min-w-0">
+          <div className="text-body text-ink font-medium">Gemini</div>
+          <div className="text-micro text-ink-muted">{geminiLabel}</div>
+        </div>
+        <button
+          onClick={onToggleGemini}
+          className={`text-micro px-2 py-0.5 rounded-control border transition-colors ${
+            geminiDisabled
+              ? 'border-success-8/50 text-success-5 hover:bg-success-9/20'
+              : 'border-edge text-ink-muted hover:bg-edge'
+          }`}
+        >
+          {geminiDisabled ? 'Enable' : 'Disable'}
         </button>
       </div>
     </div>

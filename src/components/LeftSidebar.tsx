@@ -81,6 +81,12 @@ interface Props {
   grokDisabled: boolean
   /** Toggle Grok connection on/off. */
   onToggleGrok: () => void
+  /** Gemini connection state: true=connected, false=disconnected, null=unknown. */
+  geminiConnected: boolean | null
+  /** Whether Gemini connection is disabled by the user. */
+  geminiDisabled: boolean
+  /** Toggle Gemini connection on/off. */
+  onToggleGemini: () => void
   /** Current route view ('chat' | 'workflows'). */
   view: string
   /** Agent display name, for the Tasks entry's tooltip. */
@@ -166,6 +172,9 @@ export function LeftSidebar({
   grokConnected,
   grokDisabled,
   onToggleGrok,
+  geminiConnected,
+  geminiDisabled,
+  onToggleGemini,
   view,
   onSelectSession,
   onDeleteSession,
@@ -321,6 +330,9 @@ export function LeftSidebar({
                 grokConnected={grokConnected}
                 grokDisabled={grokDisabled}
                 onToggleGrok={onToggleGrok}
+                geminiConnected={geminiConnected}
+                geminiDisabled={geminiDisabled}
+                onToggleGemini={onToggleGemini}
                 onClose={() => setConnPopupOpen(false)}
               />
             )}
@@ -510,6 +522,9 @@ export function LeftSidebar({
                 grokConnected={grokConnected}
                 grokDisabled={grokDisabled}
                 onToggleGrok={onToggleGrok}
+                geminiConnected={geminiConnected}
+                geminiDisabled={geminiDisabled}
+                onToggleGemini={onToggleGemini}
                 onClose={() => setConnPopupOpen(false)}
               />
             )}
