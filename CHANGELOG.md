@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.14.3] - 2026-12-03
+
 ### Added
 - **Gemini CLI harness (server).** Codekin can run Gemini CLI 0.71+ sessions over ACP (`gemini --acp`): streaming text, thinking, tool events and usage, approvals through Codekin's prompt, all four permission modes switched live, model choice, resume, attached folders, Canvas, handoff from Gemini transcripts, and session naming. Gemini is started with `--skip-trust` so the chosen folder is trusted for that process; without it Gemini refuses every mode but Ask and drops MCP servers. `GET /api/gemini/models` lists Gemini's models. Gemini is not offered for Agent Joe, workflows or loops yet. See docs/GEMINI-CLI-INTEGRATION.md.
 - **Gemini in the UI.** Gemini appears in the new-session, handoff and repo agent pickers when Gemini CLI 0.71+ is installed, with its model list (including `auto`), a row in the connection popup to disable or enable it, a not-connected banner, and an Environment checklist entry. The installer recognises `gemini`.
