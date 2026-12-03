@@ -443,7 +443,7 @@ curl -H "Authorization: Bearer $(cat ~/.config/codekin/token)" \
 logs why and waits for `relay.json` to change instead of reconnecting.
 `update_required` means the relay accepted the connection but refuses its
 traffic until Codekin is updated (`detail` names the minimum version and why);
-run `codekin upgrade` and restart the service.
+run `codekin upgrade`, which also restarts the background service.
 
 #### Machine identity and device list
 
