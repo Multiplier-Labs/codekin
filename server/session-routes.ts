@@ -25,6 +25,7 @@ import type { PermissionMode } from './types.js'
 import { fetchOpenCodeModels, fetchOpenCodeCommands } from './opencode-process.js'
 import { fetchCodexModels } from './codex-process.js'
 import { fetchGrokModels } from './grok-process.js'
+import { fetchGeminiModels } from './gemini-process.js'
 import { isNativeFolderPickerAvailable, isFolderDialogOpen, pickFolderNative } from './native-folder-picker.js'
 import { execFile } from 'child_process'
 import { promisify } from 'util'
@@ -210,6 +211,13 @@ export function createSessionRouter(
     const token = extractToken(req)
     if (!verifyToken(token)) return res.status(401).json({ error: 'Unauthorized' })
     const result = await fetchGrokModels()
+    res.json(result)
+  })
+
+  router.get('/api/gemini/models', async (req, res) => {
+    const token = extractToken(req)
+    if (!verifyToken(token)) return res.status(401).json({ error: 'Unauthorized' })
+    const result = await fetchGeminiModels()
     res.json(result)
   })
 

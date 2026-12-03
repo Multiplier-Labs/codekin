@@ -122,6 +122,10 @@ Return the model list reported by the Codex app-server's `model/list` method. Ca
 
 Return the models the Grok Build CLI reports in its ACP `initialize` response (`grok agent stdio`), each with `id`, `name`, `description`, `isDefault`, and `contextTokens` when known. Cached for 10 minutes. Returns an empty `models` array when the Grok CLI is unavailable or the handshake fails.
 
+### `GET /api/gemini/models`
+
+Return the models Gemini CLI offers, read from the `models` state of an ACP `session/new` (`gemini --acp`), each with `id`, `name`, `description` and `isDefault`. `auto` lets Gemini route between its own models. Cached for 10 minutes. Returns an empty `models` array when Gemini CLI is missing, too old, or can't sign in.
+
 ### `GET /api/opencode/models`
 
 Return the models configured on the running OpenCode server, plus the per-provider default model IDs.

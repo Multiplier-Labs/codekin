@@ -5,10 +5,10 @@ import { runUtilityPrompt, utilityOrder, seedUtilityProbe, resetUtilityProbeCach
 import { getHarness } from './harness-registry.js'
 
 // Seed every harness so results never depend on which CLIs this host has
-// installed. Grok defaults to unusable to keep the three-harness chains below.
-function seedAll(overrides: Partial<Record<'claude' | 'opencode' | 'codex' | 'grok', boolean>> = {}) {
-  for (const id of ['claude', 'opencode', 'codex', 'grok'] as const) {
-    const usable = overrides[id] ?? id !== 'grok'
+// installed. Grok and Gemini default to unusable to keep the three-harness chains below.
+function seedAll(overrides: Partial<Record<'claude' | 'opencode' | 'codex' | 'grok' | 'gemini', boolean>> = {}) {
+  for (const id of ['claude', 'opencode', 'codex', 'grok', 'gemini'] as const) {
+    const usable = overrides[id] ?? (id !== 'grok' && id !== 'gemini')
     seedUtilityProbe(id, { available: usable, version: usable ? 'v' : '', authenticated: usable })
   }
 }
@@ -24,6 +24,8 @@ describe('utilityOrder', () => {
     expect(utilityOrder().map((h) => h.id)).toEqual(['claude', 'opencode', 'codex'])
     seedAll({ grok: true })
     expect(utilityOrder('grok').map((h) => h.id)).toEqual(['grok', 'claude', 'opencode', 'codex'])
+    seedAll({ gemini: true })
+    expect(utilityOrder().map((h) => h.id)).toEqual(['claude', 'opencode', 'codex', 'gemini'])
   })
 
   it('drops harnesses that are missing or unauthenticated', () => {
@@ -93,6 +95,12 @@ describe('oneShotCommand mapping', () => {
     expect(cmd.args).toEqual(['--no-auto-update', '--output-format', 'plain', '--tools', 'read_file', '--max-turns', '1', '--prompt-file'])
     expect(cmd.stdin).toBe('')
     expect(cmd.promptFile).toBe('be terse\n\nthe prompt')
+  })
+  it('gemini: headless plan mode, trusted tmp cwd, prompt on stdin, plain text out', () => {
+    const cmd = getHarness('gemini').oneShotCommand(opts)
+    expect(cmd.args).toEqual(['-p', ' ', '--skip-trust', '--approval-mode', 'plan', '-o', 'text', '-m', 'gemini-3.5-flash-lite'])
+    expect(cmd.stdin).toBe('be terse\n\nthe prompt')
+    expect(getHarness('gemini').oneShotCommand({ ...opts, fast: false }).args).not.toContain('-m')
   })
 })
 

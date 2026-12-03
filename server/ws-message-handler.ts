@@ -50,6 +50,7 @@ const MODEL_FAMILIES: Partial<Record<CodingProvider, RegExp>> = {
   claude: /^claude-/i,
   codex: /^(gpt-|o\d|codex-)/i,
   grok: /^grok-/i,
+  gemini: /^gemini-/i,
 }
 
 /** Levels the Claude CLI accepts via `--effort`; anything else fails the spawn. */

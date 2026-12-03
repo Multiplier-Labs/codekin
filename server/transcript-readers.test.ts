@@ -2,7 +2,7 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { _findCodexRollout, _findGrokUpdates, claudeProjectSlug, readCondensed } from './transcript-readers.js'
+import { _findCodexRollout, _findGeminiChat, _findGrokUpdates, claudeProjectSlug, readCondensed } from './transcript-readers.js'
 
 let dir: string
 
@@ -177,5 +177,71 @@ describe('readCondensed (grok)', () => {
       '[Tool result: 2 tests failed]',
       'Assistant: The auth check inverts the flag.',
     ].join('\n'))
+  })
+})
+
+describe('_findGeminiChat', () => {
+  const id = '19151525-3605-4bff-ad84-622b78d8a36d'
+  const header = (sessionId: string) => JSON.stringify({ sessionId, projectHash: 'h', startTime: 't', lastUpdated: 't', kind: 'main' })
+
+  function chatsDir(project: string): string {
+    const chats = join(dir, 'tmp', project, 'chats')
+    mkdirSync(chats, { recursive: true })
+    return chats
+  }
+
+  it('maps the cwd through projects.json and matches the file by id suffix and header', () => {
+    writeFileSync(join(dir, 'projects.json'), JSON.stringify({ projects: { '/tmp/my repo': 'my-repo' } }))
+    const chats = chatsDir('my-repo')
+    // Same 8-char prefix, other session: must not be picked.
+    writeFileSync(join(chats, 'session-2026-11-30T09-27-19151525.jsonl'), header('19151525-0000-4000-8000-000000000000') + '\n')
+    writeFileSync(join(chats, 'session-2026-11-30T09-26-19151525.jsonl'), header(id) + '\n')
+    expect(_findGeminiChat('/tmp/my repo', id, dir)).toBe(join(chats, 'session-2026-11-30T09-26-19151525.jsonl'))
+  })
+
+  it('falls back to the .project_root files, and reads legacy .json chats', () => {
+    const chats = chatsDir('repo')
+    writeFileSync(join(dir, 'tmp', 'repo', '.project_root'), '/srv/repo')
+    writeFileSync(join(chats, 'session-2026-03-05T11-21-19151525.json'), JSON.stringify({ sessionId: id, messages: [] }, null, 2))
+    expect(_findGeminiChat('/srv/repo', id, dir)).toBe(join(chats, 'session-2026-03-05T11-21-19151525.json'))
+    expect(_findGeminiChat('/srv/other', id, dir)).toBeNull()
+  })
+
+  it('rejects non-UUID ids and unsafe project names', () => {
+    expect(_findGeminiChat('/tmp', '../../etc', dir)).toBeNull()
+    writeFileSync(join(dir, 'projects.json'), JSON.stringify({ projects: { '/tmp/x': '../../escape' } }))
+    expect(_findGeminiChat('/tmp/x', id, dir)).toBeNull()
+  })
+})
+
+describe('readCondensed (gemini)', () => {
+  it('keeps the last version of each record, skips the CLI preamble and tool results', () => {
+    const path = writeJsonl('session-x.jsonl', [
+      { sessionId: 's', projectHash: 'h', startTime: 't', lastUpdated: 't', kind: 'main' },
+      { id: 'u0', type: 'user', content: [{ text: '<session_context>\nThis is the Gemini CLI.' }] },
+      { $set: { lastUpdated: 't' } },
+      { id: 'u1', type: 'user', content: [{ text: 'Fix the parser' }] },
+      { id: 'g1', type: 'gemini', content: '', toolCalls: [] },
+      { id: 'g1', type: 'gemini', content: '', toolCalls: [{ id: 'c', name: 'run_shell_command', args: { command: 'npm test' }, status: 'success' }] },
+      { id: 'u2', type: 'user', content: [{ functionResponse: { id: 'c', name: 'run_shell_command', response: {} } }] },
+      { id: 'g2', type: 'gemini', content: 'Tests pass now.' },
+    ])
+    expect(readCondensed(path, 'gemini', 10_000)).toBe([
+      'User: Fix the parser',
+      '[Tool: run_shell_command npm test]',
+      'Assistant: Tests pass now.',
+    ].join('\n'))
+  })
+
+  it('reads the legacy single-object format', () => {
+    const path = join(dir, 'session-old.json')
+    writeFileSync(path, JSON.stringify({
+      sessionId: 's',
+      messages: [
+        { id: 'a', type: 'user', content: [{ text: 'hello' }] },
+        { id: 'b', type: 'gemini', content: 'hi', toolCalls: [{ name: 'read_file', args: { file_path: '/r/a.ts' }, status: 'error' }] },
+      ],
+    }, null, 2))
+    expect(readCondensed(path, 'gemini', 10_000)).toBe('User: hello\nAssistant: hi\n[Tool: read_file /r/a.ts (error)]')
   })
 })

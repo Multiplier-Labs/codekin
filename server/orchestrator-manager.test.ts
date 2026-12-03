@@ -628,6 +628,9 @@ describe('orchestrator provider preference', () => {
 
   it('requires a choice when unset or invalid', () => {
     expect(getOrchestratorProvider(fakeSessionManager(undefined, { agent_provider: '' }))).toBeNull()
+    expect(getOrchestratorProvider(fakeSessionManager(undefined, { agent_provider: 'llama' }))).toBeNull()
+    // Harnesses not yet verified for unattended work are refused too.
+    expect(getOrchestratorProvider(fakeSessionManager(undefined, { agent_provider: 'grok' }))).toBeNull()
     expect(getOrchestratorProvider(fakeSessionManager(undefined, { agent_provider: 'gemini' }))).toBeNull()
   })
 
@@ -639,7 +642,7 @@ describe('orchestrator provider preference', () => {
 
   it('ignores an invalid provider', () => {
     const sm = fakeSessionManager()
-    setOrchestratorProvider(sm, 'gemini' as any)
+    setOrchestratorProvider(sm, 'llama' as any)
     expect(sm.archive.setSetting).not.toHaveBeenCalled()
   })
 

@@ -1788,7 +1788,7 @@ export class SessionManager {
     invalidatePlace(source)
     invalidatePlace(checked.target)
     this.persistToDisk()
-    const label = provider === 'grok' ? 'Grok' : 'OpenCode'
+    const label = provider === 'grok' ? 'Grok' : provider === 'gemini' ? 'Gemini' : 'OpenCode'
     this.queuePlaceNote(session.id, [
       '<codekin-place-moved>',
       `The user moved this session's folder from ${source} to ${checked.target}. Your working directory is now ${checked.target}; the old path no longer exists.`,

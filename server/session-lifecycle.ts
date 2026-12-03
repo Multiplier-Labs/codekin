@@ -27,6 +27,7 @@ const PROVIDER_LABELS: Record<CodingProvider, string> = {
   codex: 'Codex',
   opencode: 'OpenCode',
   grok: 'Grok',
+  gemini: 'Gemini',
 }
 
 /**

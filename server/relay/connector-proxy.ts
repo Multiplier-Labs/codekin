@@ -35,6 +35,7 @@ export const ALLOWED_GET_PREFIXES = [
   '/api/claude/models',
   '/api/codex/models',
   '/api/grok/models',
+  '/api/gemini/models',
   '/api/opencode/models',
   '/api/opencode/commands',
   '/api/settings',

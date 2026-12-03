@@ -226,6 +226,7 @@ export function modelFitsProvider(model: string, provider: CodingProvider): bool
   if (provider === 'claude') return !isOpenAi
   if (provider === 'codex') return !isClaude
   if (provider === 'grok') return !isClaude && !isOpenAi
+  if (provider === 'gemini') return !isClaude && !isOpenAi
   return true  // opencode addresses models as vendor/model; any vendor is fair
 }
 

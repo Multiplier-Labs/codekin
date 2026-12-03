@@ -13,7 +13,7 @@
  */
 
 import { execFileSync } from 'child_process'
-import { existsSync } from 'fs'
+import { existsSync, readFileSync } from 'fs'
 import { homedir } from 'os'
 import { join } from 'path'
 import type { CodingProcess, CodingProvider } from './coding-process.js'
@@ -22,6 +22,7 @@ import { ClaudeProcess } from './claude-process.js'
 import { OpenCodeProcess } from './opencode-process.js'
 import { CodexProcess } from './codex-process.js'
 import { GROK_BINARY, GrokProcess } from './grok-process.js'
+import { GEMINI_BINARY, GEMINI_INSTALL_HINT, GeminiProcess, geminiVersionSupported } from './gemini-process.js'
 import { CLAUDE_BINARY } from './config.js'
 import { jsonParse } from './json-parse.js'
 import { acpCanvasMcpServer, CANVAS_CLAUDE_TOOLS, canvasMcpServerPath, claudeCanvasMcpConfig, codexCanvasMcpArgs } from './canvas-mcp-config.js'
@@ -242,18 +243,78 @@ const grok: HarnessDefinition = {
   },
 }
 
+/** Small, fast model for one-shot utility prompts (session naming, handoff distillation). */
+const GEMINI_FAST_MODEL = 'gemini-3.5-flash-lite'
+
+/** Gemini's config directory (`$GEMINI_CLI_HOME/.gemini`, default `~/.gemini`). */
+function geminiDir(): string {
+  return join(process.env.GEMINI_CLI_HOME || homedir(), '.gemini')
+}
+
+/**
+ * Whether Gemini has a way to sign in: an API key or Vertex env, a cached
+ * Google login, or an auth method chosen in the user's settings. Existence
+ * checks only — the credential file is never read.
+ */
+function geminiAuthConfigured(): boolean {
+  if (process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || process.env.GOOGLE_GENAI_USE_VERTEXAI === 'true') return true
+  const dir = geminiDir()
+  if (existsSync(join(dir, 'oauth_creds.json'))) return true
+  try {
+    const settings = jsonParse(readFileSync(join(dir, 'settings.json'), 'utf-8')) as { security?: { auth?: { selectedType?: unknown } } }
+    return typeof settings.security?.auth?.selectedType === 'string'
+  } catch {
+    return false
+  }
+}
+
+const gemini: HarnessDefinition = {
+  id: 'gemini',
+  label: 'Gemini',
+  installHint: GEMINI_INSTALL_HINT,
+  probe() {
+    const version = tryVersion(GEMINI_BINARY)
+    // Older releases lack `--acp` and live mode switching; treat them as
+    // missing so health surfaces show the upgrade hint.
+    if (version === null || !geminiVersionSupported(version)) return { available: false, version: version ?? '', authenticated: false }
+    return { available: true, version, authenticated: geminiAuthConfigured() }
+  },
+  oneShotCommand(opts) {
+    // Headless and read-only: `-p` with the prompt on stdin (`-p` appends to
+    // stdin), plan mode so no edit or shell tool runs, and plain text out.
+    // --skip-trust: Gemini refuses headless runs in an untrusted folder.
+    // No system-prompt channel either — it leads the piped text.
+    const text = opts.systemPrompt ? `${opts.systemPrompt}\n\n${opts.prompt}` : opts.prompt
+    const args = ['-p', ' ', '--skip-trust', '--approval-mode', 'plan', '-o', 'text']
+    if (opts.fast) args.push('-m', GEMINI_FAST_MODEL)
+    return { binary: GEMINI_BINARY, args, stdin: text }
+  },
+  createProcess(session, ctx) {
+    const canvasServer = canvasMcpServerPath()
+    return new GeminiProcess(session.workingDir, {
+      sessionId: ctx.sessionId,
+      geminiSessionId: session.claudeSessionId || undefined,
+      model: session.model,
+      extraEnv: ctx.extraEnv,
+      permissionMode: session.permissionMode,
+      mcpServers: canvasServer ? [acpCanvasMcpServer(canvasServer, ctx.extraEnv)] : [],
+      addDirs: session.addDirs,
+    })
+  },
+}
+
 // Order matters: utility-agent.ts tries harnesses in this order for session
 // naming and handoff distillation, so the newest harness goes last.
-export const HARNESSES: readonly HarnessDefinition[] = [claude, opencode, codex, grok]
+export const HARNESSES: readonly HarnessDefinition[] = [claude, opencode, codex, grok, gemini]
 
 /** Resolve a provider to its definition. Claude is the persisted-data fallback. */
 /**
  * Harnesses told about attached folders at spawn (Claude `--add-dir`, Codex
- * writable roots), so attaching restarts them. Grok and OpenCode go through
- * their approval prompt instead.
+ * writable roots, Gemini `--include-directories`), so attaching restarts
+ * them. Grok and OpenCode go through their approval prompt instead.
  */
 export function takesDirsAtSpawn(provider: CodingProvider | undefined): boolean {
-  return (provider ?? 'claude') === 'claude' || provider === 'codex'
+  return (provider ?? 'claude') === 'claude' || provider === 'codex' || provider === 'gemini'
 }
 
 export function getHarness(provider: CodingProvider | undefined): HarnessDefinition {

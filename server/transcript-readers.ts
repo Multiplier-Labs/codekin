@@ -1,7 +1,8 @@
 /**
  * Transcript readers for session handoff.
  *
- * Locates harness-native session transcripts on disk (Claude Code, Codex, Grok) and
+ * Locates harness-native session transcripts on disk (Claude Code, Codex, Grok,
+ * Gemini) and
  * condenses them into a plain-text extract suitable for distillation into a
  * handoff document — user/assistant messages plus tool-call titles, recency
  * weighted. Readers never write foreign formats; the raw transcript path is
@@ -58,8 +59,81 @@ export function findTranscript(provider: CodingProvider, workingDir: string, ses
   if (provider === 'grok') {
     return findGrokUpdates(workingDir, sessionId)
   }
+  if (provider === 'gemini') {
+    return findGeminiChat(workingDir, sessionId)
+  }
   return null
 }
+
+/**
+ * Gemini stores chats under <gemini home>/tmp/<project>/chats/ as
+ * `session-<timestamp>-<first 8 chars of id>.jsonl` (`.json` before 0.71).
+ * The project directory name comes from projects.json (cwd → name); each
+ * project directory also records its cwd in `.project_root`, the fallback
+ * when projects.json lacks the entry. The file's own `sessionId` must match.
+ */
+function findGeminiChat(
+  workingDir: string,
+  sessionId: string,
+  root = join(process.env.GEMINI_CLI_HOME || homedir(), '.gemini'),
+): string | null {
+  if (!GROK_SESSION_ID_RE.test(sessionId)) return null
+  const tmp = join(root, 'tmp')
+  const safeName = (n: unknown): n is string => typeof n === 'string' && /^[A-Za-z0-9._-]+$/.test(n) && n !== '.' && n !== '..'
+  const projects: string[] = []
+  try {
+    const map = (jsonParse(readFileSync(join(root, 'projects.json'), 'utf8')) as { projects?: Record<string, unknown> }).projects
+    const name = map?.[workingDir]
+    if (safeName(name)) projects.push(name)
+  } catch {
+    /* no projects.json — fall back to scanning */
+  }
+  if (projects.length === 0) {
+    try {
+      for (const name of readdirSync(tmp)) {
+        if (!safeName(name)) continue
+        try {
+          if (readFileSync(join(tmp, name, '.project_root'), 'utf8').trim() === workingDir) projects.push(name)
+        } catch {
+          /* not a project directory */
+        }
+      }
+    } catch {
+      return null
+    }
+  }
+  const prefix = sessionId.slice(0, 8)
+  for (const name of projects) {
+    const chats = join(tmp, name, 'chats')
+    let files: string[]
+    try {
+      files = readdirSync(chats).filter((f) => f.startsWith('session-') && (f.endsWith(`-${prefix}.jsonl`) || f.endsWith(`-${prefix}.json`)))
+    } catch {
+      continue
+    }
+    for (const file of files.sort().reverse()) {
+      const path = join(chats, file)
+      if (geminiChatSessionId(path) === sessionId) return path
+    }
+  }
+  return null
+}
+
+/** The `sessionId` a Gemini chat file declares (first JSONL line, or the legacy JSON object). */
+function geminiChatSessionId(path: string): string | null {
+  let raw: string
+  try {
+    raw = readFileSync(path, 'utf8')
+  } catch {
+    return null
+  }
+  const firstLine = raw.slice(0, raw.indexOf('\n') === -1 ? raw.length : raw.indexOf('\n'))
+  const header = parseLine(firstLine) ?? (path.endsWith('.json') ? parseLine(raw) : null)
+  return typeof header?.sessionId === 'string' ? header.sessionId : null
+}
+
+/** Exported for tests: locate a Gemini chat under a custom Gemini home. */
+export const _findGeminiChat = findGeminiChat
 
 /** Grok session ids are UUIDs; anything else must never become a path segment. */
 const GROK_SESSION_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -144,7 +218,9 @@ export function readCondensed(path: string, provider: CodingProvider, budgetChar
     ? parseCodexLines(raw)
     : provider === 'grok'
       ? parseGrokLines(raw)
-      : parseClaudeLines(raw)
+      : provider === 'gemini'
+        ? parseGeminiChat(raw)
+        : parseClaudeLines(raw)
   if (entries.length === 0) return null
   return packEntries(entries, budgetChars)
 }
@@ -322,5 +398,60 @@ function parseGrokLines(raw: string): Entry[] {
     }
   }
   flush()
+  return entries
+}
+
+interface GeminiRecord {
+  id?: unknown
+  type?: unknown
+  content?: unknown
+  toolCalls?: unknown
+}
+
+/**
+ * Parse a Gemini chat. JSONL (0.71+): a header line, then message records,
+ * where a record may be rewritten under the same `id` (the last version
+ * wins, in first-seen order) and `$set` lines patch metadata. Legacy `.json`:
+ * one object with a `messages` array of the same records.
+ */
+function parseGeminiChat(raw: string): Entry[] {
+  let records: GeminiRecord[]
+  // JSONL with more than one line never parses as a single value.
+  const legacy = parseLine(raw)
+  if (legacy && Array.isArray(legacy.messages)) {
+    records = legacy.messages as GeminiRecord[]
+  } else {
+    const byId = new Map<string, GeminiRecord>()
+    const order: string[] = []
+    for (const line of raw.split('\n')) {
+      if (!line.trim()) continue
+      const obj = parseLine(line) as GeminiRecord | null
+      if (!obj || typeof obj.id !== 'string' || typeof obj.type !== 'string') continue
+      if (!byId.has(obj.id)) order.push(obj.id)
+      byId.set(obj.id, obj)
+    }
+    records = order.map((id) => byId.get(id)!)
+  }
+
+  const entries: Entry[] = []
+  for (const rec of records) {
+    if (rec.type === 'user') {
+      const parts = Array.isArray(rec.content) ? rec.content as Array<{ text?: unknown }> : []
+      const text = parts.map((p) => typeof p.text === 'string' ? p.text : '').join('')
+      // The CLI's own environment preamble and tool results are not user words.
+      if (!text.trim() || text.trimStart().startsWith('<session_context>')) continue
+      entries.push({ text: `User: ${cap(text, MESSAGE_CAP)}` })
+    } else if (rec.type === 'gemini') {
+      const text = typeof rec.content === 'string'
+        ? rec.content
+        : Array.isArray(rec.content) ? (rec.content as Array<{ text?: unknown }>).map((p) => typeof p.text === 'string' ? p.text : '').join('') : ''
+      if (text.trim()) entries.push({ text: `Assistant: ${cap(text, MESSAGE_CAP)}` })
+      for (const call of Array.isArray(rec.toolCalls) ? rec.toolCalls as Array<{ name?: unknown; args?: unknown; status?: unknown }> : []) {
+        const name = typeof call.name === 'string' ? call.name : 'unknown'
+        const hint = toolInputHint(call.args)
+        entries.push({ text: `[Tool: ${name}${hint ? ` ${hint}` : ''}${call.status === 'error' || call.status === 'cancelled' ? ` (${call.status})` : ''}]` })
+      }
+    }
+  }
   return entries
 }
