@@ -62,6 +62,13 @@ The background service is installed at the user level — no root or sudo requir
   - Enabled with `systemctl --user enable --now codekin`
   - Persists across reboots via `loginctl enable-linger`
 
+The service manager restarts the server after a crash, not after a clean stop, so `codekin stop` stays stopped.
+
+`codekin restart`, `codekin upgrade` and `codekin service install` (on a running service) restart it, and are safe to run from a Codekin session, even though the restart kills that session and the command with it:
+
+- **Linux**: `systemctl --user restart codekin` is one request, which systemd completes after the caller is gone.
+- **macOS**: a restart is `launchctl unload` followed by `launchctl load`. Both are handed to a helper process that outlives the service; it logs to `~/.codekin/service-restart.log`.
+
 Both read configuration from:
 - `~/.config/codekin/env` — environment variables (`PORT`, `REPOS_ROOT`, etc.)
 - `~/.config/codekin/token` — auth token file

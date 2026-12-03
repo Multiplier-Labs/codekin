@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Routines tab in Automations.** Each routine shows its schedule in its timezone, the next run and the latest run. **Run now** starts it straight away, whatever the schedule. A waiting follow-up has its own **Run … now**, and a running step can be opened (or answered) or cancelled. The Automations tabs scroll sideways on narrow screens instead of wrapping.
 - **Your timezone.** Codekin stores one timezone for you (`/api/settings/timezone`), filled in from your browser the first time. Routines follow it unless they pin their own zone, and handle daylight-saving changes. A time skipped in spring fires at the first valid minute after it, and a time repeated in autumn fires once.
 
+### Fixed
+- **`codekin upgrade` run from a Codekin session left Codekin switched off on macOS.** The restart stopped the service, which killed the session and the upgrade command before it could start the service again, and launchd only restarts after a crash. The stop and start now run in a helper that outlives the service, so the service comes back with the new version. `codekin restart` and `codekin service install` use the same helper. It logs to `~/.codekin/service-restart.log`.
+- On Linux, `codekin upgrade` and re-running the installer left the old version running, because an already running service was not restarted. It is restarted now.
+- `codekin upgrade` no longer installs and starts the background service on a machine that never had it, and leaves a stopped service stopped.
+
 ### Changed
 - The Grok Build adapter's protocol core is now a shared ACP process class (`server/acp-process.ts`), which Gemini also uses. Grok's behaviour is unchanged (#963).
 

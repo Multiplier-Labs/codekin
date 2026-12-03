@@ -163,7 +163,7 @@ codekin uninstall               # Remove Codekin entirely
 codekin upgrade
 ```
 
-This checks npm for the latest version, installs it, and restarts the background service if running. An in-app banner tells you when a newer version is available.
+This checks npm for the latest version, installs it, and restarts the background service if it is running. You can run it from a Codekin session: the restart interrupts that session, and the service comes back on its own with the new version. An in-app banner tells you when a newer version is available.
 
 Alternatively, re-run the install script:
 

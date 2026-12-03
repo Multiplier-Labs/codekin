@@ -34,6 +34,7 @@ import {
   resolvePort,
   writeEnvFile as writeEnvFileAt,
 } from './lib/launch.mjs'
+import { launchdJobState, scheduleLaunchdRestart, waitForLaunchdRestart } from './lib/service-restart.mjs'
 
 const { configDir: CONFIG_DIR, tokenFile: TOKEN_FILE, envFile: ENV_FILE } = configPaths()
 
@@ -454,6 +455,8 @@ function cmdStart() {
 
 const LAUNCHD_LABEL = 'ai.codekin'
 const LAUNCHD_PLIST = join(homedir(), 'Library', 'LaunchAgents', `${LAUNCHD_LABEL}.plist`)
+/** Output of the helper that restarts the launchd job (bin/lib/service-restart.mjs). */
+const SERVICE_RESTART_LOG = join(homedir(), '.codekin', 'service-restart.log')
 
 function buildPlist() {
   const { script, runner } = findServerScript()
@@ -503,18 +506,38 @@ ${envEntries}
 `
 }
 
-function serviceInstallMac() {
+/**
+ * Start the launchd job, or restart it when it is already loaded. launchd
+ * reads the plist at load time, so a rewritten plist takes effect here.
+ *
+ * A restart is an unload followed by a load. This command may be running in a
+ * Codekin session, which the unload kills, so both calls are handed to a
+ * helper that outlives the service (bin/lib/service-restart.mjs).
+ */
+async function startOrRestartLaunchdJob() {
+  const before = launchdJobState(LAUNCHD_LABEL)
+  if (!before.loaded) {
+    return spawnSync('launchctl', ['load', LAUNCHD_PLIST], { stdio: 'inherit' }).status === 0
+  }
+  mkdirSync(dirname(SERVICE_RESTART_LOG), { recursive: true })
+  printRestartNotice()
+  try {
+    await scheduleLaunchdRestart({ plist: LAUNCHD_PLIST, label: LAUNCHD_LABEL, logFile: SERVICE_RESTART_LOG })
+  } catch (err) {
+    console.error(`Could not start the restart helper: ${err.message}`)
+    return false
+  }
+  const result = await waitForLaunchdRestart({ label: LAUNCHD_LABEL, previousPid: before.pid })
+  if (!result.ok) console.error(`The service did not come back within a minute. Log: ${SERVICE_RESTART_LOG}`)
+  return result.ok
+}
+
+async function serviceInstallMac() {
   mkdirSync(dirname(LAUNCHD_PLIST), { recursive: true })
   mkdirSync(join(homedir(), '.codekin'), { recursive: true })
 
-  // Unload existing if present
-  if (existsSync(LAUNCHD_PLIST)) {
-    spawnSync('launchctl', ['unload', LAUNCHD_PLIST], { stdio: 'inherit' })
-  }
-
   writeFileSync(LAUNCHD_PLIST, buildPlist())
-  const result = spawnSync('launchctl', ['load', LAUNCHD_PLIST], { stdio: 'inherit' })
-  if (result.status === 0) {
+  if (await startOrRestartLaunchdJob()) {
     console.log('Codekin service installed and started.')
     printAccessUrl()
   } else {
@@ -534,8 +557,7 @@ function serviceUninstallMac() {
 }
 
 function serviceStatusMac() {
-  const result = spawnSync('launchctl', ['list', LAUNCHD_LABEL], { encoding: 'utf-8' })
-  if (result.status === 0) {
+  if (launchdJobState(LAUNCHD_LABEL).loaded) {
     console.log('Codekin service is running.')
     printAccessUrl()
   } else {
@@ -577,10 +599,22 @@ function serviceInstallLinux() {
   writeFileSync(SYSTEMD_SERVICE_FILE, buildSystemdUnit())
 
   spawnSync('systemctl', ['--user', 'daemon-reload'], { stdio: 'inherit' })
-  const result = spawnSync('systemctl', ['--user', 'enable', '--now', 'codekin'], { stdio: 'inherit' })
 
   // Enable linger so service survives logout (best-effort)
   spawnSync('loginctl', ['enable-linger', process.env.USER || ''], { stdio: 'pipe' })
+
+  let result
+  if (systemdServiceActive()) {
+    // `enable --now` leaves a running service alone, so after an upgrade the
+    // old version would keep running. Restart is a single request that systemd
+    // completes even when this command is killed along with the service (it
+    // is, when run from a Codekin session), so it comes last.
+    spawnSync('systemctl', ['--user', 'enable', 'codekin'], { stdio: 'inherit' })
+    printRestartNotice()
+    result = spawnSync('systemctl', ['--user', 'restart', 'codekin'], { stdio: 'inherit' })
+  } else {
+    result = spawnSync('systemctl', ['--user', 'enable', '--now', 'codekin'], { stdio: 'inherit' })
+  }
 
   if (result.status === 0) {
     console.log('Codekin service installed and started.')
@@ -598,10 +632,13 @@ function serviceUninstallLinux() {
   console.log('Codekin service removed.')
 }
 
-function serviceStatusLinux() {
+function systemdServiceActive() {
   const result = spawnSync('systemctl', ['--user', 'is-active', 'codekin'], { encoding: 'utf-8' })
-  const active = result.stdout.trim() === 'active'
-  if (active) {
+  return (result.stdout || '').trim() === 'active'
+}
+
+function serviceStatusLinux() {
+  if (systemdServiceActive()) {
     console.log('Codekin service is running.')
     printAccessUrl()
   } else {
@@ -664,18 +701,15 @@ function cmdStop() {
  * Codex, OpenCode, Grok) only at startup, so this is also how a CLI installed
  * or signed in after boot gets picked up.
  */
-function cmdRestart() {
+async function cmdRestart() {
   const os = platform()
   if (os === 'darwin') {
     if (!existsSync(LAUNCHD_PLIST)) {
       printNoServiceHint()
       return
     }
-    // Unload fails harmlessly when the job is already stopped (`codekin stop`);
-    // load then starts it either way. Unload waits for the graceful shutdown.
-    spawnSync('launchctl', ['unload', LAUNCHD_PLIST], { stdio: 'pipe' })
-    const result = spawnSync('launchctl', ['load', LAUNCHD_PLIST], { stdio: 'inherit' })
-    if (result.status === 0) {
+    // Starts the job when it is stopped (`codekin stop`), restarts it otherwise.
+    if (await startOrRestartLaunchdJob()) {
       console.log('Codekin service restarted.')
     } else {
       console.error('Failed to restart launchd service. Log: ~/.codekin/server.log')
@@ -686,6 +720,9 @@ function cmdRestart() {
       printNoServiceHint()
       return
     }
+    // One request that systemd completes even when this command dies with the
+    // service, as it does when run from a Codekin session.
+    printRestartNotice()
     const result = spawnSync('systemctl', ['--user', 'restart', 'codekin'], { stdio: 'pipe', encoding: 'utf-8' })
     if (result.status === 0) {
       console.log('Codekin service restarted.')
@@ -701,6 +738,14 @@ function cmdRestart() {
   }
 }
 
+/** Said before the restart, because from a Codekin session nothing after it is printed. */
+function printRestartNotice() {
+  console.log('Restarting the Codekin service...')
+  if (process.env.CODEKIN_SESSION_ID) {
+    console.log('This command is running in a Codekin session, which the restart interrupts. The service comes back on its own.')
+  }
+}
+
 function printNoServiceHint() {
   console.log('Codekin background service is not installed.')
   console.log("  - Foreground server: press Ctrl+C in its terminal, then run 'codekin start'.")
@@ -711,10 +756,25 @@ function printNoServiceHint() {
 // Service dispatch
 // ---------------------------------------------------------------------------
 
-function serviceDispatch(action) {
+/** Whether the background service is set up on this machine (running or not). */
+function serviceInstalled() {
+  const os = platform()
+  if (os === 'darwin') return existsSync(LAUNCHD_PLIST)
+  if (os === 'linux') return existsSync(SYSTEMD_SERVICE_FILE)
+  return false
+}
+
+function serviceRunning() {
+  const os = platform()
+  if (os === 'darwin') return launchdJobState(LAUNCHD_LABEL).loaded
+  if (os === 'linux') return systemdServiceActive()
+  return false
+}
+
+async function serviceDispatch(action) {
   const os = platform()
   if (os === 'darwin') {
-    if (action === 'install') serviceInstallMac()
+    if (action === 'install') await serviceInstallMac()
     else if (action === 'uninstall') serviceUninstallMac()
     else if (action === 'status') serviceStatusMac()
   } else if (os === 'linux') {
@@ -741,7 +801,7 @@ async function cmdUninstall() {
   // 1. Stop and remove background service
   console.log('\nRemoving background service...')
   try {
-    serviceDispatch('uninstall')
+    await serviceDispatch('uninstall')
   } catch {
     // Service may not be installed — that's fine
   }
@@ -796,18 +856,24 @@ async function cmdUpgrade() {
     process.exit(1)
   }
 
-  // Restart service if running
-  try {
-    const status = execSync('codekin service status', { encoding: 'utf-8' })
-    if (status.includes('running')) {
-      console.log('\nRestarting background service...')
-      spawnSync('codekin', ['service', 'install'], { stdio: 'inherit' })
-    }
-  } catch {
-    // Service not installed — skip
-  }
+  console.log(`\nUpgraded to v${latest}.\n`)
 
-  console.log(`\nUpgraded to v${latest}.`)
+  // Last step, because from a Codekin session the restart ends this command.
+  // The newly installed CLI does it, so the service definition and the restart
+  // both come from the new version.
+  if (!serviceInstalled()) {
+    console.log('No background service is installed. Restart Codekin to run the new version.')
+  } else if (!serviceRunning()) {
+    console.log('The background service is installed but stopped. Start the new version with: codekin service install')
+  } else {
+    const restart = spawnSync('codekin', ['service', 'install'], { stdio: 'inherit' })
+    // A null status means it was killed by a signal: the restart taking this
+    // session's processes down, which is not a failure.
+    if (restart.status !== null && restart.status !== 0) {
+      console.error('\nThe new version is installed, but the service did not restart. Run: codekin service install')
+      process.exit(1)
+    }
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -827,7 +893,7 @@ if (cmd === 'start') {
 } else if (cmd === 'stop') {
   cmdStop()
 } else if (cmd === 'restart') {
-  cmdRestart()
+  await cmdRestart()
 } else if (cmd === 'setup') {
   await cmdSetup({ regenerate: args.includes('--regenerate') })
 } else if (cmd === 'config') {
@@ -844,7 +910,7 @@ if (cmd === 'start') {
     console.error('Usage: codekin service <install|uninstall|status>')
     process.exit(1)
   }
-  serviceDispatch(action)
+  await serviceDispatch(action)
 } else if (cmd === 'relay') {
   const action = args[1]
   if (action === 'login') {
