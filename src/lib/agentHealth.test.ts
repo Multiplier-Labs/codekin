@@ -12,19 +12,21 @@ function health(overrides: Partial<AgentHealth> = {}): AgentHealth {
     openCodeAvailable: true,
     grokAvailable: true,
     grokAuthenticated: true,
+    geminiAvailable: true,
+    geminiAuthenticated: true,
     ...overrides,
   }
 }
 
 describe('providerAvailability', () => {
   it('fails open when health is unknown', () => {
-    for (const p of ['claude', 'opencode', 'codex', 'grok'] as const) {
+    for (const p of ['claude', 'opencode', 'codex', 'grok', 'gemini'] as const) {
       expect(providerAvailability(null, p)).toEqual({ available: true, hint: null })
     }
   })
 
   it('everything installed and signed in → no hints', () => {
-    for (const p of ['claude', 'opencode', 'codex', 'grok'] as const) {
+    for (const p of ['claude', 'opencode', 'codex', 'grok', 'gemini'] as const) {
       expect(providerAvailability(health(), p)).toEqual({ available: true, hint: null })
     }
   })
@@ -34,6 +36,7 @@ describe('providerAvailability', () => {
     expect(providerAvailability(health({ codexAvailable: false }), 'codex').available).toBe(false)
     expect(providerAvailability(health({ openCodeAvailable: false }), 'opencode').available).toBe(false)
     expect(providerAvailability(health({ grokAvailable: false }), 'grok').available).toBe(false)
+    expect(providerAvailability(health({ geminiAvailable: false }), 'gemini').available).toBe(false)
   })
 
   it('a failed auth probe warns but does not block', () => {
@@ -48,6 +51,10 @@ describe('providerAvailability', () => {
     const grok = providerAvailability(health({ grokAuthenticated: false }), 'grok')
     expect(grok.available).toBe(true)
     expect(grok.hint).toContain('grok login')
+
+    const gemini = providerAvailability(health({ geminiAuthenticated: false }), 'gemini')
+    expect(gemini.available).toBe(true)
+    expect(gemini.hint).toContain('GEMINI_API_KEY')
   })
 
   it('Grok is unavailable when the server predates the Grok health fields', () => {
@@ -55,6 +62,13 @@ describe('providerAvailability', () => {
     delete legacy.grokAvailable
     delete legacy.grokAuthenticated
     expect(providerAvailability(legacy, 'grok').available).toBe(false)
+  })
+
+  it('Gemini is unavailable when the server predates the Gemini health fields', () => {
+    const legacy = health()
+    delete legacy.geminiAvailable
+    delete legacy.geminiAuthenticated
+    expect(providerAvailability(legacy, 'gemini').available).toBe(false)
   })
 })
 
@@ -139,7 +153,7 @@ describe('resolveDefaultProvider (audit N6)', () => {
   })
 
   it('keeps implicit Claude with a caveat when nothing healthier exists', () => {
-    const h = health({ claudeAuthenticated: false, openCodeAvailable: false, codexAuthenticated: false, grokAvailable: false })
+    const h = health({ claudeAuthenticated: false, openCodeAvailable: false, codexAuthenticated: false, grokAvailable: false, geminiAvailable: false })
     expect(resolveDefaultProvider(h, null)).toBe('claude')
   })
 
@@ -157,9 +171,9 @@ describe('resolveDefaultProvider (audit N6)', () => {
   })
 
   it('falls back to an installed-but-warned agent, then to the preference, when none are healthy', () => {
-    const onlyCodexUnauthed = health({ ...noClaude, openCodeAvailable: false, codexAuthenticated: false, grokAvailable: false })
+    const onlyCodexUnauthed = health({ ...noClaude, openCodeAvailable: false, codexAuthenticated: false, grokAvailable: false, geminiAvailable: false })
     expect(resolveDefaultProvider(onlyCodexUnauthed, null)).toBe('codex')
-    const none = health({ ...noClaude, openCodeAvailable: false, codexAvailable: false, grokAvailable: false })
+    const none = health({ ...noClaude, openCodeAvailable: false, codexAvailable: false, grokAvailable: false, geminiAvailable: false })
     expect(resolveDefaultProvider(none, null)).toBe('claude')
   })
 })

@@ -7,7 +7,7 @@
 
 **All your AI coding agents in one simple app.**
 
-Use [Claude Code](https://github.com/anthropics/claude-code), [Codex](https://github.com/openai/codex), [OpenCode](https://opencode.ai) and [Grok](https://github.com/xai-org/grok-build) without a terminal for your daily work. Codekin is easy to start with and stays out of your way. When you need more, it has it.
+Use [Claude Code](https://github.com/anthropics/claude-code), [Codex](https://github.com/openai/codex), [OpenCode](https://opencode.ai), [Grok](https://github.com/xai-org/grok-build) and [Gemini](https://github.com/google-gemini/gemini-cli) without a terminal for your daily work. Codekin is easy to start with and stays out of your way. When you need more, it has it.
 
 ✓ Free and open source
 
@@ -21,7 +21,7 @@ Install once, then open it from any browser — on that computer, or from other 
 
 ## One place for all your agents
 
-Claude Code, Codex, OpenCode and Grok, side by side. Your projects and conversations are in one list. Switch agents whenever you like, and the next one gets a summary of the work so far.
+Claude Code, Codex, OpenCode, Grok and Gemini, side by side. Your projects and conversations are in one list. Switch agents whenever you like, and the next one gets a summary of the work so far.
 
 ## No terminal for your daily work
 
@@ -92,7 +92,7 @@ Run coding agents on a schedule or when CI fails, with tests, a review and spend
 
 ### Open platform
 
-- **Claude Code, Codex, OpenCode & Grok Build** — Pick the right agent per session from one interface, and hand a running session to another agent with its context. OpenCode reaches any LLM provider; Codex brings ChatGPT-subscription OpenAI models; Grok Build (new) brings xAI's Grok models with Codekin's approvals, plan mode and resume; new Claude models appear automatically; subscription and API-key auth both work; live health indicators let you disable or enable each agent
+- **Claude Code, Codex, OpenCode, Grok Build & Gemini CLI** — Pick the right agent per session from one interface, and hand a running session to another agent with its context. OpenCode reaches any LLM provider; Codex brings ChatGPT-subscription OpenAI models; Grok Build brings xAI's Grok models and Gemini CLI (new) brings Google's Gemini models, both with Codekin's approvals, plan mode and resume; new Claude models appear automatically; subscription and API-key auth both work; live health indicators let you disable or enable each agent
 - **Open source** — Full source available. Fork it, extend it, and wire in your own skills and automation
 - **Self-hosted** — Run on your infrastructure with full control over data, networking, and configuration — including [your own Codekin web app](docs/SELF-HOSTED-RELAY.md) under your domain and GitHub sign-in
 - **Teams and workspaces** — Invite people into a workspace by link, give them a role (owner, admin, member, viewer), share individual sessions with per-user permissions, and require two-factor authentication (authenticator app, passkey, recovery codes)
@@ -109,6 +109,7 @@ Run coding agents on a schedule or when CI fails, with tests, a review and spend
   - [OpenAI Codex CLI](https://github.com/openai/codex) (`codex login`) to use ChatGPT-subscription OpenAI models
   - [OpenCode](https://opencode.ai) with a configured provider
   - [Grok Build](https://github.com/xai-org/grok-build) (`grok login`, or `XAI_API_KEY`). Agent Joe and workflows don't run on Grok yet
+  - [Gemini CLI](https://github.com/google-gemini/gemini-cli) 0.71+ (run `gemini` once to sign in with Google, or set `GEMINI_API_KEY`). Agent Joe and workflows don't run on Gemini yet; see [docs/GEMINI-CLI-INTEGRATION.md](docs/GEMINI-CLI-INTEGRATION.md)
 
 **One-liner:**
 
@@ -131,7 +132,7 @@ The installer checks GitHub CLI (`gh`) but does not require it. Existing local G
 
 Codekin runs coding agents on your own computer; a Codekin web app is how you reach them from a browser, phone or tablet. [Host your own Codekin web app](docs/SELF-HOSTED-RELAY.md) for yourself or your team — on your domain, with your own GitHub sign-in and data.
 
-1. Install and sign in to at least one supported coding agent on your macOS or Linux computer: [Claude Code](https://github.com/anthropics/claude-code), [Codex](https://github.com/openai/codex), [OpenCode](https://opencode.ai), or [Grok Build](https://github.com/xai-org/grok-build). Windows isn't supported yet.
+1. Install and sign in to at least one supported coding agent on your macOS or Linux computer: [Claude Code](https://github.com/anthropics/claude-code), [Codex](https://github.com/openai/codex), [OpenCode](https://opencode.ai), [Grok Build](https://github.com/xai-org/grok-build), or [Gemini CLI](https://github.com/google-gemini/gemini-cli). Windows isn't supported yet.
 2. Open your Codekin web app and sign in with GitHub. Access is by invitation: open the invite link a workspace owner or admin sent you, then sign in. Owners and admins set up two-factor authentication (an authenticator app or a passkey) on first sign-in.
 3. On **Connect your computer**, copy the generated install command and run it in a terminal **on that computer**. It pairs the computer with the web app you generated it in, whichever instance that is. The pairing command expires after 10 minutes and can be used once.
 4. Wait for the computer to show **online**, then click **Open**. Keep the computer awake and connected while using Codekin remotely.

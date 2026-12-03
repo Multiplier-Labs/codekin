@@ -19,6 +19,8 @@ function health(overrides: Partial<AgentHealth> = {}): AgentHealth {
     openCodeAvailable: true,
     grokAvailable: true,
     grokAuthenticated: true,
+    geminiAvailable: true,
+    geminiAuthenticated: true,
     ...overrides,
   }
 }
@@ -27,7 +29,7 @@ function env(overrides: Partial<ChecklistEnv> = {}): ChecklistEnv {
   return { ghStatus: 'ok', repoCount: 3, ...overrides }
 }
 
-const onlyCodex = { claudeAvailable: false, claudeAuthenticated: false, openCodeAvailable: false, grokAvailable: false }
+const onlyCodex = { claudeAvailable: false, claudeAuthenticated: false, openCodeAvailable: false, grokAvailable: false, geminiAvailable: false }
 
 describe('buildChecklist', () => {
   it('marks everything ready in a healthy environment, with the Claude version as detail', () => {
@@ -39,7 +41,7 @@ describe('buildChecklist', () => {
 
   it('shows unknown rows (not failures) before the connected frame arrives', () => {
     const rows = buildChecklist(null, env())
-    for (const id of ['claude', 'opencode', 'codex', 'grok']) {
+    for (const id of ['claude', 'opencode', 'codex', 'grok', 'gemini']) {
       expect(rows.find((r) => r.id === id)?.state).toBe('unknown')
     }
   })
@@ -60,6 +62,14 @@ describe('buildChecklist', () => {
     const unsigned = buildChecklist(health({ grokAuthenticated: false }), env()).find((r) => r.id === 'grok')
     expect(unsigned?.state).toBe('warn')
     expect(unsigned?.detail).toContain('grok login')
+  })
+
+  it('gemini: missing binary shows the npm install; unsigned warns to sign in', () => {
+    const missing = buildChecklist(health({ geminiAvailable: false }), env()).find((r) => r.id === 'gemini')
+    expect(missing?.state).toBe('missing')
+    expect(missing?.detail).toContain('@google/gemini-cli')
+    const unsigned = buildChecklist(health({ geminiAuthenticated: false }), env()).find((r) => r.id === 'gemini')
+    expect(unsigned?.state).toBe('warn')
   })
 
   it('gh missing: optional row with an install hint, never "set the repositories path"', () => {
@@ -134,7 +144,7 @@ describe('hasUsableAgent', () => {
   })
 
   it('false when every agent binary is missing', () => {
-    const none = health({ claudeAvailable: false, codexAvailable: false, openCodeAvailable: false, grokAvailable: false })
+    const none = health({ claudeAvailable: false, codexAvailable: false, openCodeAvailable: false, grokAvailable: false, geminiAvailable: false })
     expect(hasUsableAgent(buildChecklist(none, env()))).toBe(false)
   })
 })

@@ -23,6 +23,9 @@ export interface AgentHealth {
   /** Absent from servers older than the Grok integration. */
   grokAvailable?: boolean
   grokAuthenticated?: boolean
+  /** Absent from servers older than the Gemini integration. */
+  geminiAvailable?: boolean
+  geminiAuthenticated?: boolean
 }
 
 /** The server's startup probes, as last received. */
@@ -107,6 +110,10 @@ export function providerAvailability(health: AgentHealth | null, provider: Codin
     case 'grok':
       if (!health.grokAvailable) return { available: false, hint: 'Grok Build CLI not found on the host — installed it since? Restart Codekin' }
       if (!health.grokAuthenticated) return { available: true, hint: 'Grok not signed in — run `grok login` on the host' }
+      return { available: true, hint: null }
+    case 'gemini':
+      if (!health.geminiAvailable) return { available: false, hint: 'Gemini CLI 0.71+ not found on the host — installed or updated it since? Restart Codekin' }
+      if (!health.geminiAuthenticated) return { available: true, hint: 'Gemini not signed in — run `gemini` on the host, or set GEMINI_API_KEY' }
       return { available: true, hint: null }
     default:
       // A provider this client doesn't know: soft state, never a hard block.
