@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.14.4] - 2026-12-04
+
+### Added
+- **Stop the agent from the composer.** While the agent works and the composer is empty, the Send button becomes **Stop**. Typing, attaching a file or adding context brings Send back, so a follow-up can still be queued. **Esc** also stops the agent while it works (Ctrl+C with nothing selected still does too). Sending just `stop`, `cancel`, `abort` or `halt` stops the agent instead of queueing behind the running turn. The transcript notes "Stopped. Send a message to continue.", and the next message resumes the conversation (#971, #973).
+
+### Fixed
+- A stopped session kept showing as working in the sidebar, because a stopped process never reports the end of its turn. This affected the Stop button and stops made by loops, routines and webhooks (#971).
+
+### Security
+- Bumped dompurify to 3.5.1 for GHSA-qm7q-q8h9-jg8q and GHSA-hrxw-jjj6-2g2j (#972).
+
 ## [0.14.3] - 2026-12-03
 
 ### Added
