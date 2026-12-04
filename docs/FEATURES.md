@@ -374,7 +374,7 @@ Codekin includes resilience features to handle process failures and stalls.
 
 - **Auto-restart** — If Claude's process exits unexpectedly, it automatically restarts up to 3 times. After 3 consecutive restarts, a 5-minute cooldown period begins before the restart counter resets.
 - **Stall detection** — If no output is received from Claude for 5 minutes, a stall warning system message is displayed to the user.
-- **User-initiated stop** — When the user explicitly stops Claude (via Ctrl+C or the stop button), auto-restart is suppressed.
+- **User-initiated stop** — While the agent works, the composer shows a **Stop** button; `Esc`, `Ctrl+C` (nothing selected) or sending a bare `stop` / `cancel` do the same. The turn ends at once, the transcript notes "Stopped", and auto-restart is suppressed; the next message restarts the agent and resumes the conversation.
 - **Restart notification** — A yellow system message indicates when Claude has been auto-restarted.
 
 ---
@@ -461,7 +461,8 @@ Browse and read Markdown files from any connected repository, rendered as rich t
 | `Ctrl+Shift+D` / `Cmd+Shift+D` | Toggle diff viewer panel |
 | `Enter` | Send message |
 | `Shift+Enter` | Insert newline in input |
-| `Ctrl+C` | Send interrupt signal (SIGINT) to Claude |
+| `Escape` (in the composer, while the agent works) | Stop the agent's current turn |
+| `Ctrl+C` (in the composer, nothing selected, while the agent works) | Stop the agent's current turn |
 | `Escape` | Close dropdowns, modals, diff panel, docs browser |
 
 ---

@@ -540,8 +540,20 @@ export class SessionLifecycle {
       session.claudeProcess.removeAllListeners()
       session.claudeProcess.stop()
       session.claudeProcess = null
+      this.clearProcessing(session)
       this.deps.broadcast(session, { type: 'claude_stopped' })
     }
+  }
+
+  /**
+   * A stopped process emits no `result`, so the turn it was running never
+   * clears the busy flag. Clear it here, or the session keeps showing as
+   * working until something else resets it.
+   */
+  private clearProcessing(session: Session): void {
+    if (!session.isProcessing) return
+    session.isProcessing = false
+    this.deps.globalBroadcast?.({ type: 'sessions_updated' })
   }
 
   /**
@@ -558,6 +570,7 @@ export class SessionLifecycle {
     session.coordinator.teardown()
     cp.removeAllListeners()
     cp.stop()
+    this.clearProcessing(session)
     this.deps.broadcast(session, { type: 'claude_stopped' })
 
     // Wait for the underlying OS process to fully exit BEFORE nulling the

@@ -367,6 +367,99 @@ describe('InputBar Ctrl+C', () => {
   })
 })
 
+describe('InputBar stopping the agent', () => {
+  async function renderBar(props: Partial<Parameters<typeof InputBar>[0]> = {}) {
+    const onSendInput = vi.fn()
+    const onEscape = vi.fn()
+    await act(async () => {
+      root.render(
+        <InputBar
+          onSendInput={onSendInput} isWaiting={false} disabled={false} onEscape={onEscape}
+          pendingFiles={[]} onAddFiles={vi.fn()} onRemoveFile={vi.fn()}
+          joeName="Joe"
+          {...props}
+        />,
+      )
+    })
+    return { onSendInput, onEscape }
+  }
+
+  const stopButton = () => container.querySelector('button[aria-label="Stop the agent"]') as HTMLButtonElement | null
+
+  function type(text: string) {
+    const textarea = container.querySelector('textarea')!
+    return act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!
+      setter.call(textarea, text)
+      textarea.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+  }
+
+  function press(key: string) {
+    const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })
+    return act(async () => { container.querySelector('textarea')!.dispatchEvent(event) }).then(() => event)
+  }
+
+  it('shows a Stop button only while the agent works', async () => {
+    await renderBar()
+    expect(stopButton()).toBeNull()
+    const onInterrupt = vi.fn()
+    await renderBar({ onInterrupt })
+    await act(async () => { stopButton()!.click() })
+    expect(onInterrupt).toHaveBeenCalledTimes(1)
+  })
+
+  it('Escape stops the agent while it works, and blurs otherwise', async () => {
+    const onInterrupt = vi.fn()
+    const { onEscape } = await renderBar({ onInterrupt })
+    await press('Escape')
+    expect(onInterrupt).toHaveBeenCalledTimes(1)
+    expect(onEscape).not.toHaveBeenCalled()
+
+    const idle = await renderBar()
+    await press('Escape')
+    expect(idle.onEscape).toHaveBeenCalledTimes(1)
+  })
+
+  it('a bare "stop" while the agent works stops it instead of queueing a message', async () => {
+    const onInterrupt = vi.fn()
+    const { onSendInput } = await renderBar({ onInterrupt })
+    await type('Stop!')
+    await press('Enter')
+    expect(onInterrupt).toHaveBeenCalledTimes(1)
+    expect(onSendInput).not.toHaveBeenCalled()
+    expect(container.querySelector('textarea')!.value).toBe('')
+  })
+
+  it('sends "stop" as a message when idle, answering a prompt, or written to Joe', async () => {
+    const idle = await renderBar()
+    await type('stop')
+    await press('Enter')
+    expect(idle.onSendInput).toHaveBeenCalledWith('stop')
+
+    const onInterrupt = vi.fn()
+    const answering = await renderBar({ onInterrupt, isWaiting: true })
+    await type('stop')
+    await press('Enter')
+    expect(answering.onSendInput).toHaveBeenCalledWith('stop')
+
+    const joe = await renderBar({ onInterrupt })
+    await type('@Joe stop')
+    await press('Enter')
+    expect(joe.onSendInput).toHaveBeenCalledWith('@Joe stop')
+    expect(onInterrupt).not.toHaveBeenCalled()
+  })
+
+  it('a longer message mentioning stop is sent normally while the agent works', async () => {
+    const onInterrupt = vi.fn()
+    const { onSendInput } = await renderBar({ onInterrupt })
+    await type('stop using tabs')
+    await press('Enter')
+    expect(onSendInput).toHaveBeenCalledWith('stop using tabs')
+    expect(onInterrupt).not.toHaveBeenCalled()
+  })
+})
+
 describe('InputBar draft agent picker', () => {
   const models = [
     { id: 'claude-opus-5', label: 'Opus 5', efforts: [{ id: 'low' }, { id: 'high' }] },

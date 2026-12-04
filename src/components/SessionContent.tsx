@@ -154,7 +154,7 @@ export interface SessionContentProps {
   onDiscardTentative: () => void
   inputBarRef: RefObject<InputBarHandle | null>
   onSendInput: (text: string, files?: File[]) => void
-  /** Stop the agent's current turn (Ctrl+C in the composer while it works). */
+  /** Stop the agent's current turn (the composer's Stop button, Esc or Ctrl+C while it works). */
   onInterrupt: () => void
   pendingFiles: File[]
   onAddFiles: (files: File[]) => void
