@@ -409,6 +409,18 @@ describe('InputBar stopping the agent', () => {
     expect(onInterrupt).toHaveBeenCalledTimes(1)
   })
 
+  it('Stop replaces Send while the composer is empty; typing brings Send back', async () => {
+    const sendButton = () => container.querySelector('button[title="Send (Enter)"]')
+    await renderBar({ onInterrupt: vi.fn() })
+    expect(stopButton()).not.toBeNull()
+    expect(sendButton()).toBeNull()
+    await type('one more thing')
+    expect(stopButton()).toBeNull()
+    expect(sendButton()).not.toBeNull()
+    await type('   ')
+    expect(stopButton()).not.toBeNull()
+  })
+
   it('Escape stops the agent while it works, and blurs otherwise', async () => {
     const onInterrupt = vi.fn()
     const { onEscape } = await renderBar({ onInterrupt })

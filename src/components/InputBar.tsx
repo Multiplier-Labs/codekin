@@ -4,7 +4,7 @@
  *
  * Supports Enter to send, Shift+Enter for newline, Shift+Tab to cycle the
  * enabled permission modes, Escape (or Ctrl+C with nothing selected, the Stop
- * button, or a bare "stop") to stop the agent's turn while it works, otherwise
+ * button that replaces Send while the composer is empty, or a bare "stop") to stop the agent's turn while it works, otherwise
  * Escape blurs. The textarea sizes itself to its content, from two lines up
  * to 40% of the pane; the toolbar below it is one row, split into session
  * state (left, unboxed monospace) and actions (right, exactly one filled).
@@ -143,16 +143,21 @@ function SendButton({ onClick, disabled, hasContent, accent = false }: {
   )
 }
 
-/** Shown beside Send while the agent works: stops its current turn. */
+/**
+ * Takes Send's place while the agent works and the composer is empty: stops
+ * its current turn. Same footprint as Send but quiet (outlined, neutral ink),
+ * so the composer doesn't shout while a turn runs. Typing brings Send back.
+ */
 function StopButton({ onClick }: { onClick: () => void }) {
   return (
     <button
       onClick={onClick}
-      className="composer-row flex aspect-square items-center justify-center rounded-control border border-error-8 text-error-5 transition-colors hover:bg-error-9/20"
+      className="composer-row flex items-center gap-2 rounded-control border border-edge-strong px-3.5 text-body font-bold text-ink-muted transition-colors hover:bg-surface-raised hover:text-ink"
       title="Stop the agent (Esc)"
       aria-label="Stop the agent"
     >
-      <IconPlayerStopFilled size={12} />
+      Stop
+      <IconPlayerStopFilled size={10} className="opacity-65" />
     </button>
   )
 }
@@ -462,6 +467,8 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
     setValue('')
     onValueChange?.('')
   }, [value, pendingFiles, hasContext, onSendInput, onValueChange, blocked, onInterrupt, isWaiting, toJoe])
+
+  const hasContent = !!(value.trim() || pendingFiles.length > 0 || hasContext)
 
   /** Ask Joe: address the current text to Joe (or back to the coding agent). */
   const toggleJoe = useCallback(() => {
@@ -954,13 +961,16 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
                 </div>
               )}
 
-              {onInterrupt && <StopButton onClick={onInterrupt} />}
-              <SendButton
-                onClick={handleSend}
-                disabled={disabled || blocked}
-                hasContent={!!(value.trim() || pendingFiles.length > 0 || hasContext)}
-                accent={toJoe}
-              />
+              {onInterrupt && !hasContent ? (
+                <StopButton onClick={onInterrupt} />
+              ) : (
+                <SendButton
+                  onClick={handleSend}
+                  disabled={disabled || blocked}
+                  hasContent={hasContent}
+                  accent={toJoe}
+                />
+              )}
             </div>
           </div>
         </div>
