@@ -3,7 +3,9 @@
  * inline slash-command autocomplete.
  *
  * Supports Enter to send, Shift+Enter for newline, Shift+Tab to cycle the
- * enabled permission modes, Ctrl+C (nothing selected) to stop the agent's turn, Escape to blur. The textarea sizes itself to its content, from two lines up
+ * enabled permission modes, Escape (or Ctrl+C with nothing selected, the Stop
+ * button, or a bare "stop") to stop the agent's turn while it works, otherwise
+ * Escape blurs. The textarea sizes itself to its content, from two lines up
  * to 40% of the pane; the toolbar below it is one row, split into session
  * state (left, unboxed monospace) and actions (right, exactly one filled).
  */
@@ -11,7 +13,7 @@
 import { useState, useRef, useEffect, useCallback, forwardRef, useImperativeHandle } from 'react'
 import { useOutsideClick } from '../hooks/useOutsideClick'
 import { useAutoGrow } from '../hooks/useAutoGrow'
-import { IconRobotFace, IconLock, IconPlus, IconX, IconTerminal2, IconPaperclip, IconLayoutSidebarRight, IconChevronDown, IconArrowRight, IconDots, IconGitBranch, IconGitBranchDeleted, IconCheck, IconCornerDownLeft } from '@tabler/icons-react'
+import { IconRobotFace, IconLock, IconPlus, IconX, IconTerminal2, IconPaperclip, IconLayoutSidebarRight, IconChevronDown, IconArrowRight, IconDots, IconGitBranch, IconGitBranchDeleted, IconCheck, IconCornerDownLeft, IconPlayerStopFilled } from '@tabler/icons-react'
 import { SkillMenu, type SkillGroup } from './SkillMenu'
 import { SlashAutocomplete } from './SlashAutocomplete'
 import { DropZone } from './DropZone'
@@ -22,6 +24,7 @@ import { getPref, usePref } from '../lib/prefs'
 import { composerTone, cycleCandidates, offeredModes, resolveEnabledModes } from '../lib/permissionModes'
 import { isCycleEffortKey, nextEffort } from '../lib/effort'
 import { isAddressedToJoe } from '../lib/joeAddress'
+import { isStopRequest } from '../lib/stopIntent'
 import { AgentDropdown } from './AgentPicker'
 import { StateItem, StateLabel } from './ComposerStateItem'
 
@@ -136,6 +139,20 @@ function SendButton({ onClick, disabled, hasContent, accent = false }: {
     >
       Send
       <IconCornerDownLeft size={12} stroke={2} className="opacity-65" />
+    </button>
+  )
+}
+
+/** Shown beside Send while the agent works: stops its current turn. */
+function StopButton({ onClick }: { onClick: () => void }) {
+  return (
+    <button
+      onClick={onClick}
+      className="composer-row flex aspect-square items-center justify-center rounded-control border border-error-8 text-error-5 transition-colors hover:bg-error-9/20"
+      title="Stop the agent (Esc)"
+      aria-label="Stop the agent"
+    >
+      <IconPlayerStopFilled size={12} />
     </button>
   )
 }
@@ -264,8 +281,9 @@ interface InputBarProps {
   onEscape: () => void
   /**
    * Stop the agent's current turn. Pass it only while the agent is working:
-   * Ctrl+C with no text selected then calls it. Otherwise Ctrl+C is left to
-   * the browser (copy on Linux and Windows).
+   * the composer then shows a Stop button, and Escape, Ctrl+C with no text
+   * selected, or sending a bare "stop" call it. Otherwise Ctrl+C is left to
+   * the browser (copy on Linux and Windows) and Escape blurs.
    */
   onInterrupt?: () => void
   /** Files queued for upload alongside the next message. */
@@ -433,10 +451,17 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
     setDangerNote(null)
     if (blocked) return
     setSlashMenuOpen(false)
-    onSendInput(value)
+    // A bare "stop" while the agent works would only queue behind the running
+    // turn. Treat it as the Stop button. Not when answering a prompt, writing
+    // to Joe, or sending files or Canvas context along with it.
+    if (onInterrupt && !isWaiting && !toJoe && pendingFiles.length === 0 && !hasContext && isStopRequest(value)) {
+      onInterrupt()
+    } else {
+      onSendInput(value)
+    }
     setValue('')
     onValueChange?.('')
-  }, [value, pendingFiles, hasContext, onSendInput, onValueChange, blocked])
+  }, [value, pendingFiles, hasContext, onSendInput, onValueChange, blocked, onInterrupt, isWaiting, toJoe])
 
   /** Ask Joe: address the current text to Joe (or back to the coding agent). */
   const toggleJoe = useCallback(() => {
@@ -512,6 +537,11 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
         e.preventDefault()
         onInterrupt()
       }
+    } else if (e.key === 'Escape' && onInterrupt) {
+      // While the agent works, Escape stops it (as in Claude Code). Focus
+      // stays in the composer so the next instruction can be typed at once.
+      e.preventDefault()
+      onInterrupt()
     } else if (e.key === 'Escape') {
       e.preventDefault()
       textareaRef.current?.blur()
@@ -924,6 +954,7 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
                 </div>
               )}
 
+              {onInterrupt && <StopButton onClick={onInterrupt} />}
               <SendButton
                 onClick={handleSend}
                 disabled={disabled || blocked}

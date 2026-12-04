@@ -77,6 +77,7 @@ function createContext(): WsHandlerContext & { sent: WsServerMessage[] } {
       startPreparedSession: vi.fn(),
       stopClaude: vi.fn(),
       stopSession: vi.fn(),
+      interruptSession: vi.fn().mockReturnValue(true),
       stopClaudeAndWait: vi.fn().mockResolvedValue(undefined),
       get: vi.fn().mockReturnValue(session),
       sendInput: vi.fn(),
@@ -332,7 +333,7 @@ describe('handleWsMessage', () => {
     expect(ctx.sessions.leave).toHaveBeenCalledWith('sess-1', ctx.ws)
     expect(ctx.clientSessions.has(ctx.ws)).toBe(false)
     handleWsMessage({ type: 'stop' }, ctx)
-    expect(ctx.sessions.stopClaude).not.toHaveBeenCalled()
+    expect(ctx.sessions.interruptSession).not.toHaveBeenCalled()
     handleWsMessage({ type: 'input', data: 'new session input' }, ctx)
     expect(ctx.sessions.sendInput).not.toHaveBeenCalled()
   })
@@ -414,7 +415,7 @@ describe('handleWsMessage', () => {
       handleWsMessage({ type: 'stop' } as WsClientMessage, ctx)
       handleWsMessage({ type: 'prompt_response', value: 'allow', requestId: 'r1' } as WsClientMessage, ctx)
       expect(ctx.sessions.sendInput).not.toHaveBeenCalled()
-      expect(ctx.sessions.stopClaude).not.toHaveBeenCalled()
+      expect(ctx.sessions.interruptSession).not.toHaveBeenCalled()
       expect(ctx.sessions.sendPromptResponse).not.toHaveBeenCalled()
     })
   })
@@ -463,10 +464,10 @@ describe('handleWsMessage', () => {
   /* ---- stop ---- */
 
   describe('stop', () => {
-    it('stops the process without taking the session out of service', () => {
+    it('interrupts the turn without taking the session out of service', () => {
       handleWsMessage({ type: 'stop' } as WsClientMessage, ctx)
 
-      expect(ctx.sessions.stopClaude).toHaveBeenCalledWith('sess-1')
+      expect(ctx.sessions.interruptSession).toHaveBeenCalledWith('sess-1')
       expect(ctx.sessions.stopSession).not.toHaveBeenCalled()
     })
 
@@ -474,7 +475,7 @@ describe('handleWsMessage', () => {
       ctx.clientSessions.clear()
       handleWsMessage({ type: 'stop' } as WsClientMessage, ctx)
 
-      expect(ctx.sessions.stopClaude).not.toHaveBeenCalled()
+      expect(ctx.sessions.interruptSession).not.toHaveBeenCalled()
     })
   })
 

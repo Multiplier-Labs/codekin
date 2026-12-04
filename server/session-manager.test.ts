@@ -632,6 +632,49 @@ describe('SessionManager', () => {
     })
   })
 
+  describe('interruptSession()', () => {
+    it('ends a running turn: process stopped, no longer busy, the stop noted in the transcript', () => {
+      const s = sm.create('test', '/tmp')
+      const cp = fakeClaudeProcess(true)
+      s.claudeProcess = cp
+      s.isProcessing = true
+      const ws = fakeWs()
+      sm.join(s.id, ws)
+
+      expect(sm.interruptSession(s.id)).toBe(true)
+
+      expect(cp.stop).toHaveBeenCalledOnce()
+      expect(s.claudeProcess).toBeNull()
+      expect(s.isProcessing).toBe(false)
+      expect(s._stoppedByUser).toBe(true)
+      const sent = ws.send.mock.calls.map((c: unknown[]) => JSON.parse(c[0] as string))
+      expect(sent.map((m: { type: string }) => m.type)).toContain('claude_stopped')
+      expect(sent).toContainEqual(expect.objectContaining({ type: 'system_message', text: 'Stopped. Send a message to continue.' }))
+      expect(s.outputHistory).toContainEqual(expect.objectContaining({ type: 'system_message', text: 'Stopped. Send a message to continue.' }))
+    })
+
+    it('stops an idle process without a transcript note', () => {
+      const s = sm.create('test', '/tmp')
+      s.claudeProcess = fakeClaudeProcess(true)
+      expect(sm.interruptSession(s.id)).toBe(true)
+      expect(s.outputHistory).not.toContainEqual(expect.objectContaining({ text: 'Stopped. Send a message to continue.' }))
+    })
+
+    it('does nothing when no process is running', () => {
+      const s = sm.create('test', '/tmp')
+      expect(sm.interruptSession(s.id)).toBe(false)
+      expect(sm.interruptSession('nonexistent')).toBe(false)
+    })
+
+    it('a stopped turn no longer counts as busy, whoever stopped it', () => {
+      const s = sm.create('test', '/tmp')
+      s.claudeProcess = fakeClaudeProcess(true)
+      s.isProcessing = true
+      sm.stopClaude(s.id)
+      expect(s.isProcessing).toBe(false)
+    })
+  })
+
   describe('sendInput()', () => {
     it('sends message when claude is running', () => {
       const s = sm.create('test', '/tmp')

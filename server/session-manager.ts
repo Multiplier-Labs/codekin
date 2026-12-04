@@ -1948,6 +1948,29 @@ export class SessionManager {
   }
 
   /**
+   * The user's Stop button: end the running turn now. The agent's process is
+   * stopped (the next message restarts it and resumes the conversation), the
+   * session stops counting as busy, and the transcript records the stop so it
+   * is visible that it took effect. Unlike {@link stopSession}, stop listeners
+   * are not told: the session stays in service, so a Joe child's task is not
+   * cancelled. Returns false when nothing was running.
+   */
+  interruptSession(sessionId: string): boolean {
+    const session = this.sessions.get(sessionId)
+    if (!session?.claudeProcess) return false
+    const wasProcessing = session.isProcessing
+    this.stopClaude(sessionId)
+    session.planManager.reset()
+    if (wasProcessing) {
+      const msg: WsServerMessage = { type: 'system_message', subtype: 'notification', text: 'Stopped. Send a message to continue.' }
+      this.addToHistory(session, msg)
+      this.broadcast(session, msg)
+    }
+    this.persistToDiskDebounced()
+    return true
+  }
+
+  /**
    * A user-initiated stop: stop the process and tell stop listeners, so
    * supervisors (e.g. the orchestrator's child manager) settle immediately
    * instead of waiting for a timeout. Internal restarts use {@link stopClaude}.

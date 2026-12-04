@@ -530,8 +530,9 @@ function AppMain({ onSwitchMachine, onDisconnectMachine }: AppProps) {
     document.addEventListener('mouseup', onUp)
   }, [chatWidth])
 
-  // Ctrl+C in the composer while the agent works: stop its turn. The next
-  // message restarts the agent and resumes the conversation.
+  // The composer's Stop button (or Esc, Ctrl+C, a bare "stop") while the agent
+  // works: stop its turn. The next message restarts the agent and resumes the
+  // conversation.
   const handleInterrupt = useCallback(() => { wsSend({ type: 'stop' }) }, [wsSend])
 
   // Reset file-change tracking when switching sessions, then ask what the new one has to review.
