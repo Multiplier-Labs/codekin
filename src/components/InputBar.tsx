@@ -148,12 +148,11 @@ function StopButton({ onClick }: { onClick: () => void }) {
   return (
     <button
       onClick={onClick}
-      className="composer-row flex items-center gap-2 rounded-control border border-error-8 px-3.5 text-body font-bold text-error-5 transition-colors hover:bg-error-9/20"
+      className="composer-row flex aspect-square items-center justify-center rounded-control border border-error-8 text-error-5 transition-colors hover:bg-error-9/20"
       title="Stop the agent (Esc)"
       aria-label="Stop the agent"
     >
       <IconPlayerStopFilled size={12} />
-      Stop
     </button>
   )
 }
