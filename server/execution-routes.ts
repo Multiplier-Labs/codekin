@@ -114,7 +114,8 @@ export function createExecutionRouter(clients: ExecutionClients, service: Execut
   })
 
   // Parsed only for authenticated clients.
-  router.use(express.json({ limit: '1mb' }))
+  // Room for a job's images (20 MB decoded, base64 adds a third) besides the prompt.
+  router.use(express.json({ limit: '28mb' }))
 
   router.get('/capabilities', async (req: AuthedRequest, res: Response) => {
     res.json(await service.capabilities(clientOf(req).harnesses))

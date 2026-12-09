@@ -48,6 +48,14 @@ export interface JobUsage {
   outputTokens: number | null
 }
 
+export type ImageMediaType = 'image/png' | 'image/jpeg' | 'image/webp' | 'image/gif'
+
+export interface JobImage {
+  mediaType: ImageMediaType
+  /** Base64 of the image bytes. */
+  data: string
+}
+
 /** What a client submitted; hashed for idempotency. */
 export interface JobRequest {
   userRef: string
@@ -57,6 +65,8 @@ export interface JobRequest {
   effort: string | null
   instructions: string
   input: string
+  /** Pictures the model sees with the input (base64), e.g. a photographed invoice. */
+  images?: JobImage[]
   output: { type: 'json'; schemaName: string; schema: Record<string, unknown> } | { type: 'text' }
   priority: JobPriority
   deadlineAt: string

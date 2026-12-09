@@ -97,7 +97,7 @@ Otherwise the mode is `metered` or `unknown`, and the job fails with `UNSUPPORTE
 
 Returns:
 - `protocolVersion`;
-- per allowed harness: `available`, CLI `version`, `account {type, planType}`, `billingMode`, `models`, `profiles`, `outputTypes` and any `error`;
+- per allowed harness: `available`, CLI `version`, `account {type, planType}`, `billingMode`, `models`, `profiles`, `outputTypes`, `inputTypes` (`["text", "image"]` once the profile passes) and any `error`;
 - the schema subset;
 - `capacity`;
 - the latest `rateLimits` (`usedPercent`, `windowDurationMins`, `resetsAt`);
@@ -130,11 +130,13 @@ An `Idempotency-Key` header is required (at most 200 characters).
 - Text jobs use `"output": { "type": "text" }`.
 - `priority` is `interactive` or `background`. Interactive jobs run first.
 - `deadlineAt` is required and at most 1 hour ahead.
+- `images` is optional: pictures the model sees after `input`, e.g. a photographed invoice — `[{ "mediaType": "image/jpeg", "data": "<base64>" }]`. PNG, JPEG, WebP and GIF are accepted, and the bytes must match the stated type. Each image is written into the job's own temporary directory (removed with it) and passed to Codex as a `localImage` part with `detail: "high"`; no tool reads it. Images count towards the idempotency hash and are deleted with the rest of the request when the job ends.
 
 **Limits:**
 - `instructions` + `input`: 256 KB;
 - schema: 32 KB;
-- output: 256 KB.
+- output: 256 KB;
+- images: 4 per job, 10 MB each and 20 MB together (decoded). The request body may be up to 28 MB.
 
 **Schema subset:**
 - Allowed keywords: `type` (single or array, `"null"` allowed), `properties`, `required`, `additionalProperties`, `items`, `enum`, `anyOf`, `minimum`, `maximum`, `description`, `title`.

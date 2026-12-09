@@ -12,7 +12,7 @@
 
 import { EventEmitter } from 'events'
 import { checkSchemaSubset, validateAgainstSchema, canonicalJson, sha256Hex } from './execution-schema.js'
-import { ExecutionStore, TERMINAL_STATUSES, type Job, type JobError, type JobRequest } from './execution-store.js'
+import { ExecutionStore, TERMINAL_STATUSES, type ImageMediaType, type Job, type JobError, type JobImage, type JobRequest } from './execution-store.js'
 import type { HarnessRunner, ProbeResult, RateLimitSnapshot } from './execution-codex-runner.js'
 
 export interface ExecutionLimits {
@@ -29,6 +29,11 @@ export interface ExecutionLimits {
   maxPromptBytes: number
   maxSchemaBytes: number
   maxOutputBytes: number
+  maxImages: number
+  /** Per image, decoded. */
+  maxImageBytes: number
+  /** All of a job's images together, decoded. */
+  maxImagesBytes: number
 }
 
 export const DEFAULT_LIMITS: ExecutionLimits = {
@@ -43,6 +48,9 @@ export const DEFAULT_LIMITS: ExecutionLimits = {
   maxPromptBytes: 256 * 1024,
   maxSchemaBytes: 32 * 1024,
   maxOutputBytes: 256 * 1024,
+  maxImages: 4,
+  maxImageBytes: 10 * 1024 * 1024,
+  maxImagesBytes: 20 * 1024 * 1024,
 }
 
 /** Tombstones (dedup records) are kept at least this long, whatever the payload retention. */
@@ -75,13 +83,25 @@ export interface Capabilities {
     models: { id: string; isDefault: boolean }[]
     profiles: string[]
     outputTypes: string[]
+    inputTypes: string[]
     error: string | null
     probedAt: string | null
   }>
   schemaSubset: string[]
   capacity: { concurrency: number; queued: number; running: number; maxQueued: number }
   rateLimits: Record<string, RateLimitSnapshot | null>
-  limits: { maxDeadlineMs: number; maxPromptBytes: number; maxSchemaBytes: number; maxOutputBytes: number }
+  limits: {
+    maxDeadlineMs: number; maxPromptBytes: number; maxSchemaBytes: number; maxOutputBytes: number
+    maxImages: number; maxImageBytes: number; maxImagesBytes: number
+  }
+}
+
+/** The image formats jobs accept, each checked by its file signature. */
+const IMAGE_SIGNATURES: Record<ImageMediaType, (b: Buffer) => boolean> = {
+  'image/png': (b) => b.length > 8 && b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])),
+  'image/jpeg': (b) => b.length > 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff,
+  'image/webp': (b) => b.length > 12 && b.toString('latin1', 0, 4) === 'RIFF' && b.toString('latin1', 8, 12) === 'WEBP',
+  'image/gif': (b) => b.length > 6 && /^GIF8[79]a$/.test(b.toString('latin1', 0, 6)),
 }
 
 function isObj(v: unknown): v is Record<string, unknown> {
@@ -194,6 +214,7 @@ export class ExecutionService extends EventEmitter {
     if (Buffer.byteLength(instructions) + Buffer.byteLength(input) > this.limits.maxPromptBytes) {
       throw new ExecutionInputError('INVALID_REQUEST', `instructions + input exceed ${this.limits.maxPromptBytes} bytes`)
     }
+    const images = this.parseImages(body.images)
     const priority = body.priority ?? 'background'
     if (priority !== 'interactive' && priority !== 'background') throw new ExecutionInputError('INVALID_REQUEST', '"priority" must be "interactive" or "background"')
     const deadlineMs = typeof body.deadlineAt === 'string' ? Date.parse(body.deadlineAt) : NaN
@@ -222,10 +243,42 @@ export class ExecutionService extends EventEmitter {
       userRef, workload, harness,
       model: optStr('model'),
       effort: optStr('effort', 20),
-      instructions, input, output, priority,
+      instructions, input,
+      ...(images.length ? { images } : {}),
+      output, priority,
       deadlineAt: new Date(deadlineMs).toISOString(),
       billingPolicy: 'subscription-only',
     }
+  }
+
+  /**
+   * Optional pictures for the model: [{ mediaType, data: base64 }]. The bytes
+   * must be the format they claim (checked by signature), within the limits.
+   */
+  private parseImages(raw: unknown): JobImage[] {
+    if (raw === undefined || raw === null) return []
+    if (!Array.isArray(raw)) throw new ExecutionInputError('INVALID_REQUEST', '"images" must be an array')
+    if (raw.length > this.limits.maxImages) throw new ExecutionInputError('INVALID_REQUEST', `At most ${this.limits.maxImages} images per job`)
+    let total = 0
+    return raw.map((img, i) => {
+      if (!isObj(img) || typeof img.mediaType !== 'string' || typeof img.data !== 'string') {
+        throw new ExecutionInputError('INVALID_REQUEST', `"images[${i}]" must be { mediaType, data }`)
+      }
+      const mediaType = img.mediaType.toLowerCase()
+      if (!IMAGE_SIGNATURES[mediaType as ImageMediaType]) {
+        throw new ExecutionInputError('UNSUPPORTED_CAPABILITY', `"images[${i}].mediaType" must be one of ${Object.keys(IMAGE_SIGNATURES).join(', ')}`)
+      }
+      if (!/^[A-Za-z0-9+/]*={0,2}$/.test(img.data)) throw new ExecutionInputError('INVALID_REQUEST', `"images[${i}].data" must be base64`)
+      const bytes = Buffer.from(img.data, 'base64')
+      if (bytes.length === 0) throw new ExecutionInputError('INVALID_REQUEST', `"images[${i}]" is empty`)
+      if (bytes.length > this.limits.maxImageBytes) throw new ExecutionInputError('INVALID_REQUEST', `"images[${i}]" exceeds ${this.limits.maxImageBytes} bytes`)
+      total += bytes.length
+      if (total > this.limits.maxImagesBytes) throw new ExecutionInputError('INVALID_REQUEST', `Images exceed ${this.limits.maxImagesBytes} bytes together`)
+      if (!IMAGE_SIGNATURES[mediaType as ImageMediaType](bytes)) {
+        throw new ExecutionInputError('INVALID_REQUEST', `"images[${i}]" is not a ${mediaType} image`)
+      }
+      return { mediaType: mediaType as ImageMediaType, data: img.data }
+    })
   }
 
   submit(input: SubmitInput): { job: Job; created: boolean } {
@@ -326,6 +379,7 @@ export class ExecutionService extends EventEmitter {
         models: p?.models ?? [],
         profiles: p?.inferenceProfile ? ['inference'] : [],
         outputTypes: p?.inferenceProfile ? ['json', 'text'] : [],
+        inputTypes: p?.inferenceProfile ? ['text', 'image'] : [],
         error: p?.error ?? null,
         probedAt: p?.probedAt ?? null,
       }
@@ -343,6 +397,9 @@ export class ExecutionService extends EventEmitter {
         maxPromptBytes: this.limits.maxPromptBytes,
         maxSchemaBytes: this.limits.maxSchemaBytes,
         maxOutputBytes: this.limits.maxOutputBytes,
+        maxImages: this.limits.maxImages,
+        maxImageBytes: this.limits.maxImageBytes,
+        maxImagesBytes: this.limits.maxImagesBytes,
       },
     }
   }
@@ -436,6 +493,7 @@ export class ExecutionService extends EventEmitter {
       const outcome = await runner.run({
         instructions: req.instructions,
         input: req.input,
+        images: req.images ?? [],
         output: req.output,
         model: req.model,
         effort: req.effort,
