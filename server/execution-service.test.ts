@@ -36,6 +36,9 @@ class FakeRunner implements HarnessRunner {
   }
 }
 
+/** A PNG signature and IHDR start: enough for the format check (24 bytes). */
+const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 1, 0, 0, 0, 1]).toString('base64')
+
 const schema = { type: 'object', additionalProperties: false, required: ['ok'], properties: { ok: { type: 'boolean' } } }
 
 function body(over: Record<string, unknown> = {}): Record<string, unknown> {
@@ -124,8 +127,32 @@ describe('submission', () => {
     [{ output: { type: 'json', schemaName: 's', schema: { type: 'object', properties: {} } } }, /additionalProperties/],
     [{ output: { type: 'json', schemaName: 's', schema: { type: 'string' } } }, /top level/],
     [{ input: 'x'.repeat(300 * 1024) }, /exceed/],
+    [{ images: 'x' }, /must be an array/],
+    [{ images: [{ mediaType: 'image/svg+xml', data: PNG }] }, /mediaType/],
+    [{ images: [{ mediaType: 'image/jpeg', data: PNG }] }, /not a image\/jpeg image/],
+    [{ images: [{ mediaType: 'image/png', data: 'not base64!' }] }, /base64/],
+    [{ images: [{ mediaType: 'image/png', data: '' }] }, /empty/],
+    [{ images: Array(5).fill({ mediaType: 'image/png', data: PNG }) }, /At most 4/],
   ])('refuses invalid requests %#', (over, message) => {
     expect(() => submit('bad', over)).toThrow(message)
+  })
+
+  it('passes images to the runner, keyed into the idempotency hash', async () => {
+    const job = submit('img', { images: [{ mediaType: 'IMAGE/PNG', data: PNG }] })
+    await service.waitFor(job.id, 3000)
+    expect(runner.calls[0].images).toEqual([{ mediaType: 'image/png', data: PNG }])
+    expect(() => submit('img', { images: [{ mediaType: 'image/png', data: PNG + 'AAAA' }] })).toThrow(/different request/)
+    const plain = submit('plain')
+    await service.waitFor(plain.id, 3000)
+    expect(runner.calls[1].images).toEqual([])
+  })
+
+  it('refuses images over the size limits', () => {
+    const small = new ExecutionService(store, { codex: runner }, { maxImageBytes: 40, maxImagesBytes: 60 })
+    const big = Buffer.concat([Buffer.from(PNG, 'base64'), Buffer.alloc(30)]).toString('base64')
+    const go = (images: unknown[]) => small.submit({ clientId: 'app', allowedHarnesses: ['codex'], idempotencyKey: 'big', body: body({ images }) })
+    expect(() => go([{ mediaType: 'image/png', data: big }])).toThrow(/exceeds 40 bytes/)
+    expect(() => go(Array(3).fill({ mediaType: 'image/png', data: PNG }))).toThrow(/60 bytes together/)
   })
 
   it('refuses new jobs when the queue is full, but still returns accepted ones', async () => {

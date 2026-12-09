@@ -49,6 +49,7 @@ rl.on('line', (line) => {
     case 'thread/start': current = 't' + (++threads); return reply({ thread: { id: current }, model: 'fake-model', instructionSources: mode === 'agentsmd' ? [process.env.HOME + '/.codex/AGENTS.md'] : [] })
     case 'thread/unsubscribe': return reply({})
     case 'turn/start': {
+      for (const part of m.params.input) if (part.type === 'localImage') log({ image: part.path, bytes: fs.readFileSync(part.path).length })
       reply({ turn: { id: 'turn1' } })
       const item = (type, extra = {}) => send({ method: 'item/completed', params: { threadId: current, item: { type, id: type + '1', ...extra } } })
       if (mode === 'hang') return
@@ -198,6 +199,24 @@ describe('CodexRunner.run', () => {
     const turn = lines.find(l => l.method === 'turn/start')!.params as Record<string, unknown>
     expect(turn.outputSchema).toEqual(spec().output.type === 'json' ? (spec().output as { schema: unknown }).schema : null)
     expect(turn.input).toEqual([{ type: 'text', text: 'Email text', text_elements: [] }])
+  })
+
+  it('shows images to the model as localImage parts from the job directory', async () => {
+    const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3])
+    const res = await runner().run(spec({ images: [{ mediaType: 'image/png', data: png.toString('base64') }, { mediaType: 'image/jpeg', data: '/9j/AA==' }] }), new AbortController().signal)
+    expect(res).toMatchObject({ ok: true })
+    const lines = logLines()
+    const thread = lines.find(l => l.method === 'thread/start')!.params as Record<string, unknown>
+    const turn = lines.find(l => l.method === 'turn/start')!.params as Record<string, unknown>
+    const cwd = thread.cwd as string
+    expect(turn.input).toEqual([
+      { type: 'text', text: 'Email text', text_elements: [] },
+      { type: 'localImage', path: join(cwd, 'image-1.png'), detail: 'high' },
+      { type: 'localImage', path: join(cwd, 'image-2.jpg'), detail: 'high' },
+    ])
+    // The fake read the files during the turn; they went with the job's directory.
+    expect(lines.filter(l => 'image' in l).map(l => l.bytes)).toEqual([png.length, 4])
+    expect(existsSync(cwd)).toBe(false)
   })
 
   it('omits outputSchema for text jobs', async () => {

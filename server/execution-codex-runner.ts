@@ -22,11 +22,27 @@
 
 import { spawn, execFile, type ChildProcess } from 'child_process'
 import { createInterface } from 'readline'
-import { mkdtempSync, readFileSync, rmSync, existsSync } from 'fs'
+import { mkdtempSync, readFileSync, rmSync, existsSync, writeFileSync } from 'fs'
 import { tmpdir, homedir } from 'os'
 import { join } from 'path'
 import { buildHarnessEnv } from './harness-env.js'
-import type { JobError, JobErrorCode, JobUsage } from './execution-store.js'
+import type { JobError, JobErrorCode, JobImage, JobUsage } from './execution-store.js'
+
+const IMAGE_EXT: Record<JobImage['mediaType'], string> = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif' }
+
+/**
+ * A job's pictures as turn input: written into the job's own temporary
+ * directory (removed with it) and passed as localImage parts, which Codex
+ * reads itself when it builds the request. No tool is involved. "high" detail
+ * keeps fine print legible.
+ */
+export function imageInputs(cwd: string, images: JobImage[] | undefined): Record<string, unknown>[] {
+  return (images ?? []).map((img, i) => {
+    const path = join(cwd, `image-${i + 1}.${IMAGE_EXT[img.mediaType]}`)
+    writeFileSync(path, Buffer.from(img.data, 'base64'), { mode: 0o600 })
+    return { type: 'localImage', path, detail: 'high' }
+  })
+}
 
 // ---------------------------------------------------------------------------
 // Runner contract (shared with tests' fake runners)
@@ -35,6 +51,8 @@ import type { JobError, JobErrorCode, JobUsage } from './execution-store.js'
 export interface RunSpec {
   instructions: string
   input: string
+  /** Pictures shown to the model after the input text. */
+  images?: JobImage[]
   output: { type: 'json'; schemaName: string; schema: Record<string, unknown> } | { type: 'text' }
   model: string | null
   effort: string | null
@@ -683,7 +701,7 @@ export class CodexRunner implements HarnessRunner {
       }
       await conn.request('turn/start', {
         threadId: job.threadId,
-        input: [{ type: 'text', text: spec.input, text_elements: [] }],
+        input: [{ type: 'text', text: spec.input, text_elements: [] }, ...imageInputs(cwd, spec.images)],
         ...(spec.output.type === 'json' ? { outputSchema: spec.output.schema } : {}),
       })
     }
