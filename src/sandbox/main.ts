@@ -13,6 +13,7 @@
 
 import embed, { type Result } from 'vega-embed'
 import { expressionInterpreter } from 'vega-interpreter'
+import { hoistLayerSelections } from '../lib/chartSpec'
 import { HTML_ARTIFACT_CSP, type FromSandbox, type ToSandbox } from '../lib/sandboxProtocol'
 
 const root = document.getElementById('root')!
@@ -69,7 +70,7 @@ async function renderChart(id: string, content: string, scheme: 'light' | 'dark'
   if (typeof spec !== 'object' || Array.isArray(spec)) throw new Error('The chart spec must be a JSON object.')
   // A spec may not override the embed options below (usermeta.embedOptions
   // would switch off the expression interpreter or swap the loader).
-  const safe: Json = { ...spec }
+  const safe = { ...(hoistLayerSelections(spec) as Json) }
   delete safe.usermeta
   // Fill the frame unless the spec sizes itself.
   const sized: Json = { width: 'container', autosize: { type: 'fit', contains: 'padding' }, ...safe }
