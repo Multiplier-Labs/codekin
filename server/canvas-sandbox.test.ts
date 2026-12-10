@@ -1,7 +1,7 @@
 /** Tests for the Canvas sandbox origin: configuration, headers, frame-src and the static page server. */
 import { describe, it, expect, afterEach } from 'vitest'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs'
-import type { AddressInfo } from 'net'
+import net, { type AddressInfo } from 'net'
 import type http from 'http'
 import { tmpdir } from 'os'
 import path from 'path'
@@ -24,6 +24,34 @@ function builtPage() {
   writeFileSync(path.join(dir, 'secret.txt'), 'nope')
   writeFileSync(path.join(path.dirname(dir), 'outside.js'), 'nope')
   return dir
+}
+
+/** A port the OS reports free right now. */
+async function freePort(): Promise<number> {
+  const probe = net.createServer()
+  await new Promise<void>((resolve, reject) => { probe.once('error', reject); probe.listen(0, '127.0.0.1', resolve) })
+  const { port } = probe.address() as AddressInfo
+  await new Promise(r => probe.close(r))
+  return port
+}
+
+/**
+ * Starts a server on a free port. startSandboxServer only logs a listen error, so this
+ * waits for 'listening' or 'error' (a port taken between probe and listen) and retries,
+ * instead of waiting forever for a 'listening' that never comes.
+ */
+async function listenOnFreePort(start: (port: number) => http.Server | null): Promise<http.Server> {
+  for (let attempt = 0; ; attempt++) {
+    const s = start(await freePort())
+    if (!s) throw new Error('sandbox server did not start')
+    const err = await new Promise<Error | null>(resolve => {
+      s.once('listening', () => resolve(null))
+      s.once('error', resolve)
+    })
+    if (!err) return s
+    s.close()
+    if (attempt >= 4) throw err
+  }
 }
 
 describe('sandboxConfig', () => {
@@ -64,9 +92,7 @@ describe('sandbox policies', () => {
 describe('startSandboxServer', () => {
   it('serves the page and its assets with the sandbox headers, and nothing else', async () => {
     const d = builtPage()
-    const port = 41000 + Math.floor(Math.random() * 2000)
-    server = startSandboxServer({ origin: null, port, dir: d, frameAncestors: '*' }, '127.0.0.1')
-    await new Promise(r => server!.once('listening', r))
+    server = await listenOnFreePort(port => startSandboxServer({ origin: null, port, dir: d, frameAncestors: '*' }, '127.0.0.1'))
     const base = `http://127.0.0.1:${(server!.address() as AddressInfo).port}`
     const page = await fetch(`${base}/`)
     expect(page.status).toBe(200)
