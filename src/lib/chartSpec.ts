@@ -1,5 +1,6 @@
 /**
  * Vega-Lite spec fixes applied before a chart renders in the Canvas sandbox.
+ * `prepareChartSpec` applies them all.
  *
  * Agents often put a selection parameter at the top level of a layered chart.
  * Vega-Lite copies a top-level selection into every unit view, and in a layer
@@ -75,4 +76,55 @@ export function hoistLayerSelections(spec: unknown): unknown {
   if (keep.length) next.params = keep
   else delete next.params
   return next
+}
+
+const AXIS_CHANNELS = ['x', 'y'] as const
+
+/** Unit specs of a layer group, including those in nested layers. */
+function units(layers: unknown[]): Json[] {
+  return layers.flatMap(l => (isObj(l) ? (Array.isArray(l.layer) ? units(l.layer as unknown[]) : [l]) : []))
+}
+
+function withDatumAxisTitles(layers: unknown[], channels: Set<string>): unknown[] {
+  return layers.map(l => {
+    if (!isObj(l)) return l
+    if (Array.isArray(l.layer)) return { ...l, layer: withDatumAxisTitles(l.layer as unknown[], channels) }
+    if (!isObj(l.encoding)) return l
+    let enc: Json = l.encoding
+    for (const ch of channels) {
+      const def = enc[ch]
+      if (!isObj(def) || !('datum' in def) || 'title' in def) continue
+      if (def.axis === null || (def.axis !== undefined && (!isObj(def.axis) || 'title' in def.axis))) continue
+      enc = { ...enc, [ch]: { ...def, axis: { ...(isObj(def.axis) ? def.axis : {}), title: null } } }
+    }
+    return enc === l.encoding ? l : { ...l, encoding: enc }
+  })
+}
+
+/**
+ * Work around a Vega-Lite 6 crash (`undefined is not an object (evaluating
+ * 't.forEach')`): in a layer, a `datum` position (a reference rule or label)
+ * followed by a field layer with `axis: null` on the same channel fails while
+ * merging axis titles. Giving the datum channel an explicit null axis title
+ * compiles to what Vega-Lite produces for the other layer order.
+ */
+export function fixDatumAxisTitles(spec: unknown): unknown {
+  if (Array.isArray(spec)) return spec.map(fixDatumAxisTitles)
+  if (!isObj(spec)) return spec
+  let out: Json = spec
+  for (const key of ['hconcat', 'vconcat', 'concat', 'spec']) {
+    if (out[key] !== undefined) out = { ...out, [key]: fixDatumAxisTitles(out[key]) }
+  }
+  if (!Array.isArray(out.layer)) return out
+  const all = units(out.layer as unknown[])
+  const hidden = new Set<string>(AXIS_CHANNELS.filter(ch => all.some(u => {
+    const def = isObj(u.encoding) ? u.encoding[ch] : undefined
+    return isObj(def) && def.axis === null
+  })))
+  return hidden.size ? { ...out, layer: withDatumAxisTitles(out.layer as unknown[], hidden) } : out
+}
+
+/** Every fix above, in order. */
+export function prepareChartSpec(spec: unknown): unknown {
+  return fixDatumAxisTitles(hoistLayerSelections(spec))
 }
