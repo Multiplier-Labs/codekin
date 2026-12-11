@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.14.5] - 2026-12-12
+
+### Added
+- **Images as execution job input.** `POST /jobs` accepts optional `images: [{ mediaType, data }]` (base64 PNG, JPEG, WebP or GIF; at most 4 per job, 10 MB each, 20 MB together; the bytes must match the stated type). The Codex runner passes them to the model as image input. Images count toward the idempotency hash and are deleted when the job ends. `/capabilities` reports the accepted input types and limits. See docs/EXECUTION-API.md (#975).
+
+### Fixed
+- Canvas charts with a selection param at the top level of a `layer` spec failed with `Duplicate signal name`. The selection now moves into the layer that encodes it (#976).
+- Canvas charts crashed with `t.forEach` when a `datum` layer (reference rule or label) came before a layer with `axis: null` on the same channel, a Vega-Lite 6.5 bug. The Canvas now works around it (#977).
+
 ## [0.14.4] - 2026-12-04
 
 ### Added
