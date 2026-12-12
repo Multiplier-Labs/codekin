@@ -15,7 +15,8 @@ import { Router } from 'express'
 import type { Request, Response, NextFunction } from 'express'
 import type Database from 'better-sqlite3'
 import type { RelayConfig } from './relay-config.js'
-import { canCreateWorkspaces, createRequireActiveUser, ensureRecentAuth } from './relay-auth-routes.js'
+import { canCreateWorkspaces, createRequireActiveUser, ensureRecentAuth, sessionSurface } from './relay-auth-routes.js'
+import { track } from './analytics.js'
 import { hasSecondFactor } from './mfa.js'
 import { BOOTSTRAP_WORKSPACE_ID, getUserById, listMachines } from './control-plane-db.js'
 import type { WorkspaceRole } from './control-plane-db.js'
@@ -140,6 +141,7 @@ export function createWorkspaceRouter({ db, config, browserHub, connectorHub }: 
     }
     const workspace = createWorkspace(db, name, actor.id)
     recordAuditEvent(db, { kind: 'workspace_created', workspaceId: workspace.id, actorUserId: actor.id, ...audit(req) })
+    track('workspace_created', actor.id, { surface: sessionSurface(req) })
     res.status(201).json({ workspace: { id: workspace.id, name: workspace.name, role: 'owner', requireMfa: false } })
   })
 
@@ -490,6 +492,7 @@ export function createWorkspaceRouter({ db, config, browserHub, connectorHub }: 
       ...audit(req),
       metadata: { by: 'workspace_admin' },
     })
+    track('machine_removed', membership.userId, { by: 'workspace_admin', surface: sessionSurface(req) })
     res.json({ success: true })
   })
 

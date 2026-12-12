@@ -14,6 +14,7 @@ import { ApprovalGroupRow } from '../ApprovalsPanel'
 import { PERMISSION_MODE_ICONS, buildGroups, type ApprovalGroup, type RemovalTarget } from '../../lib/approvalGroups'
 import { Block, button, checkbox } from './Block'
 import { getPref, setPref, usePref } from '../../lib/prefs'
+import { track } from '../../lib/analytics'
 import { resolveEnabledModes } from '../../lib/permissionModes'
 
 
@@ -73,6 +74,7 @@ function DefaultModeBlock() {
     // The default is always on in the composer.
     const enabled = getPref('enabledPermissionModes')
     if (enabled && !enabled.includes(next)) setPref('enabledPermissionModes', [...enabled, next])
+    track('settings_changed', { section: 'permissions' })
   }
 
   return (
@@ -133,6 +135,7 @@ function EnabledModesBlock() {
     const next = enabled.includes(id) ? enabled.filter(m => m !== id) : [...enabled, id]
     // Store all-on as unset, so modes added in later versions show up too.
     setPref('enabledPermissionModes', next.length === PERMISSION_MODES.length ? undefined : next)
+    track('settings_changed', { section: 'permissions' })
   }
 
   return (

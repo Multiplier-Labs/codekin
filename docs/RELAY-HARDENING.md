@@ -1,6 +1,6 @@
 # Relay hardening
 
-**Status:** Built: §1 (health endpoints), §2 (error reporting), §3 (browser security headers), §4 (connector version floors), §5 (secret storage), §6 (quotas, metering, abuse signals) and §7 (staging tools).
+**Status:** Built: §1 (health endpoints), §2 (error reporting), §3 (browser security headers), §4 (connector version floors), §5 (secret storage), §6 (quotas, metering, abuse signals), §7 (staging tools) and §8 (product analytics).
 **Date:** 2026-11-08
 **Scope:** hardening features for anyone who runs the relay (`server/relay`), whether self-hosted or as a public service. Values specific to a deployment, such as limits, thresholds and monitoring setup, belong in that deployment's own config. They are not defined here.
 **Related:** `docs/RELAY-SIGNED-INTENTS-AND-E2E-SPEC.md`, `docs/SELF-HOSTED-RELAY.md`, `docs/OPERATIONS.md` ("Hosted relay").
@@ -153,3 +153,13 @@ These are mechanisms only. No limits are built in, and a relay without config st
   - machine isolation over the relay socket: a non-owner (even a fellow member) gets close 4003; a cross-origin socket is refused
 
   The report adds the manual checklist (real machines, invitation misuse, concurrency, live demotion, MFA recovery). `server/relay/staging-gate.test.ts` runs the suite against a real relay process in CI. The forged-principal cases from the intents spec join it when L1 ships.
+
+## 8. Product analytics
+
+**Built** (`server/relay/analytics.ts`, `analytics-events.ts`, `telemetry-routes.ts`, `src/hosted/analytics.ts`). The tracking plan is [ANALYTICS.md](ANALYTICS.md).
+
+- **Optional.** Analytics is off unless `RELAY_ANALYTICS_URL` and `RELAY_ANALYTICS_KEY` are both set: the base URL of a Trailmeter instance and one of its server keys. The local server and the desktop app have no such setting and send nothing.
+- **No SDK, a closed list.** The relay builds each event itself from a name on the list in `analytics-events.ts`, its own id for the user, and properties that are fixed words, booleans or small integers. It does not attach the request's IP, user agent, headers or body, and there is no free text to scrub.
+- **Interface events** go through the relay (`POST /api/telemetry/events`), like browser errors in §2, so the CSP keeps `connect-src 'self'` and the browser never contacts the analytics service. The endpoint needs a fully signed-in session, is same-origin only, reads at most 20 events from 8 KB, and forwards only listed names and values; the person is the session's user. With analytics off, it accepts the request and drops it.
+- **Delivery failures** cost events, never requests: sending is queued and bounded (1,000 events), retried with the same event ids, and a refusal is logged as one line without the key, the endpoint or the response body.
+- **Tests** cover the sender (off without configuration, retries with identical ids, bounded memory, shutdown), the endpoint (no session, unknown names and values, a person named in the body) and that nothing outside the hosted shell can install the page's sender.

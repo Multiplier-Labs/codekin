@@ -9,6 +9,7 @@
  */
 
 import { readJson, request, send, type RequestOptions } from './request'
+import { track } from './analytics'
 
 const BASE = '/api/loops'
 
@@ -246,6 +247,7 @@ export async function startLoopRun(token: string, input: StartLoopInput): Promis
   const res = await send(`${BASE}/runs`, { method: 'POST', token, body: input })
   const data = await readJson<{ run?: LoopRun; error?: string }>(res)
   if (!res.ok || !data.run) throw new Error(data.error ?? `Failed to start loop run: ${res.status}`)
+  track('workflow_run_started', { kind: 'loop' })
   return data.run
 }
 
@@ -305,6 +307,7 @@ export async function forkLoopRun(token: string, runId: string): Promise<LoopRun
   const res = await send(`${BASE}/runs/${encodeURIComponent(runId)}/fork`, { method: 'POST', token, jsonHeader: true })
   const data = await readJson<{ run?: LoopRun; error?: string }>(res)
   if (!res.ok || !data.run) throw new Error(data.error ?? `Failed to fork run: ${res.status}`)
+  track('workflow_run_started', { kind: 'loop' })
   return data.run
 }
 

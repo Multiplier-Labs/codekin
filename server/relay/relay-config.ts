@@ -61,6 +61,14 @@ export interface RelayConfig {
   browserErrorDsn?: string
   /** `environment` on reported errors (RELAY_ERROR_ENVIRONMENT); defaults from NODE_ENV. */
   errorEnvironment: string
+  /**
+   * Base URL of a Trailmeter instance for product analytics
+   * (RELAY_ANALYTICS_URL). Analytics is on only when this and analyticsKey
+   * are both set; otherwise the relay sends nothing anywhere.
+   */
+  analyticsUrl?: string
+  /** That instance's secret server key (RELAY_ANALYTICS_KEY). Never sent to the browser or logged. */
+  analyticsKey?: string
   /** JSON file of quota limits (RELAY_QUOTAS_FILE). Unset: no limits. */
   quotasFile?: string
   /** JSON file of abuse-signal rules (RELAY_ABUSE_POLICY_FILE). Unset: nothing is evaluated. */
@@ -112,6 +120,20 @@ export function parseCanvasSandboxOrigin(raw: string): string | undefined {
     // fall through
   }
   console.warn('[relay-config] Ignoring RELAY_CANVAS_SANDBOX_ORIGIN: must be an https: origin')
+  return undefined
+}
+
+/** RELAY_ANALYTICS_URL as a base URL with no trailing slash, credentials, query or fragment. */
+export function parseAnalyticsUrl(raw: string): string | undefined {
+  const value = raw.trim()
+  if (!value) return undefined
+  try {
+    const url = new URL(value)
+    if (url.protocol === 'https:' || url.protocol === 'http:') return `${url.origin}${url.pathname.replace(/\/+$/, '')}`
+  } catch {
+    // fall through
+  }
+  console.warn('[relay-config] Ignoring RELAY_ANALYTICS_URL: must be an http(s) URL')
   return undefined
 }
 
@@ -170,6 +192,8 @@ export function loadRelayConfig(opts: { envFile?: string; requireSecrets?: boole
     errorDsn: get('RELAY_ERROR_DSN').trim() || undefined,
     browserErrorDsn: get('RELAY_BROWSER_ERROR_DSN').trim() || undefined,
     errorEnvironment: get('RELAY_ERROR_ENVIRONMENT').trim() || (isProduction ? 'production' : 'development'),
+    analyticsUrl: parseAnalyticsUrl(get('RELAY_ANALYTICS_URL')),
+    analyticsKey: get('RELAY_ANALYTICS_KEY').trim() || undefined,
     quotasFile: get('RELAY_QUOTAS_FILE').trim() || undefined,
     abusePolicyFile: get('RELAY_ABUSE_POLICY_FILE').trim() || undefined,
     staging: get('RELAY_STAGING').trim() === '1',

@@ -22,7 +22,8 @@ import {
   discardUnclaimedMachine,
   machineHasEverHadCredential,
 } from './pairing.js'
-import { createRequireActiveUser } from './relay-auth-routes.js'
+import { createRequireActiveUser, sessionSurface } from './relay-auth-routes.js'
+import { track } from './analytics.js'
 import { createRequireWorkspace } from './workspace-routes.js'
 import { can, getActiveMembership, getWorkspace } from './workspaces.js'
 import { getMachine, getUserById } from './control-plane-db.js'
@@ -101,6 +102,7 @@ export function createPairingRouter(
     const hostname = typeof body.hostname === 'string' ? body.hostname.slice(0, 128) : undefined
     const platform = typeof body.platform === 'string' ? body.platform.slice(0, 32) : undefined
     const result = startPairing(db, { hostname, platform })
+    track('pairing_started', null, { flow: 'device_code', surface: 'cli' })
     res.json({
       userCode: result.userCode,
       deviceCode: result.deviceCode,
@@ -182,6 +184,7 @@ export function createPairingRouter(
       userAgent: req.get('user-agent') ?? null,
       metadata: replaceMachineId ? { replacedMachineId: replaceMachineId } : undefined,
     })
+    track('pairing_started', userId, { flow: 'install_command', surface: sessionSurface(req) })
     res.json({
       pairingToken: result.pairingToken,
       machineId: result.machineId,
@@ -212,6 +215,7 @@ export function createPairingRouter(
         // spec §4.1). Older connectors send none; they report it in hello.
         const identityKey = parseP256Spki(body.identityKey)
         if (identityKey) db.prepare('UPDATE machines SET identity_key = ? WHERE id = ?').run(identityKey, result.machineId)
+        track('pairing_completed', owner ?? null, { surface: 'cli' })
         res.json({
           status: 'complete',
           machineId: result.machineId,
@@ -334,6 +338,7 @@ export function createPairingRouter(
       ip: req.ip ?? null,
       userAgent: req.get('user-agent') ?? null,
     })
+    track('machine_removed', userId, { by: 'owner', surface: sessionSurface(req) })
     res.json({ success: true })
   })
 

@@ -16,6 +16,7 @@ import type { SessionUser } from './relay-auth-routes.js'
 import type { ConnectorHub } from './connector-hub.js'
 import type { BrowserHub } from './browser-hub.js'
 import type { QuotaLimits } from './quotas.js'
+import { installAnalytics } from './analytics.js'
 
 const CONFIG = {
   publicUrl: 'https://app.example.com',
@@ -165,6 +166,39 @@ describe('pairing routes', () => {
       method: 'DELETE', headers: asUser,
     })
     expect(deleteRes.status).toBe(200)
+  })
+
+  it('records the pairing facts for analytics, once each and without machine names', async () => {
+    const facts = vi.fn()
+    installAnalytics({ track: facts })
+    try {
+      const { userCode, deviceCode } = await startRequest()
+      const complete = () => fetch(`${baseUrl}/api/machines/pair/complete`, {
+        method: 'POST', headers: anon, body: JSON.stringify({ deviceCode }),
+      })
+      await complete() // still pending: not a completion
+      await fetch(`${baseUrl}/api/machines/pair/approve`, {
+        method: 'POST', headers: asUser, body: JSON.stringify({ code: userCode, displayName: 'Dev box' }),
+      })
+      const { machineId } = await (await complete()).json() as { machineId: string }
+      await complete() // already claimed
+      await fetch(`${baseUrl}/api/machines/${machineId}`, { method: 'DELETE', headers: { 'x-test-user': 'other' } })
+      await fetch(`${baseUrl}/api/machines/${machineId}`, { method: 'DELETE', headers: asUser })
+
+      expect(facts.mock.calls).toEqual([
+        ['pairing_started', null, { flow: 'device_code', surface: 'cli' }],
+        ['pairing_completed', activeUser.id, { surface: 'cli' }],
+        ['machine_removed', activeUser.id, { by: 'owner', surface: 'web' }],
+      ])
+      const sent = JSON.stringify(facts.mock.calls)
+      for (const name of ['devbox', 'Dev box', machineId, 'alari76']) expect(sent).not.toContain(name)
+
+      facts.mockClear()
+      await fetch(`${baseUrl}/api/machines/pair/precreate`, { method: 'POST', headers: asUser, body: '{}' })
+      expect(facts.mock.calls).toEqual([['pairing_started', activeUser.id, { flow: 'install_command', surface: 'web' }]])
+    } finally {
+      installAnalytics(null)
+    }
   })
 
   it('complete stores the machine identity key and names the owner by user id', async () => {

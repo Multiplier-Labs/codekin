@@ -9,6 +9,7 @@ import { useState, useEffect, useCallback } from 'react'
 import type { Workspace } from './workspace'
 import type { AuthLevel } from './mfa'
 import { seedUserPrefs, type UserPrefs } from './userPrefs'
+import { setAnalyticsEnabled } from './analytics'
 
 export interface HostedUser {
   id: string
@@ -63,10 +64,13 @@ export function useHostedAuth(): HostedAuthState {
     try {
       const res = await fetch('/api/me', { credentials: 'include' })
       if (res.ok) {
-        const data = await res.json() as { user: HostedUser | null; preferences?: UserPrefs | null } & Partial<HostedAccount>
+        const data = await res.json() as { user: HostedUser | null; preferences?: UserPrefs | null; analytics?: boolean } & Partial<HostedAccount>
         // Before the user state below, so the workspace pick and the machine
         // restore it triggers already see the remembered choices.
         seedUserPrefs(data.preferences)
+        // Interface events are sent only for a signed-in user of a relay that
+        // has analytics configured (docs/ANALYTICS.md); also before the app mounts.
+        setAnalyticsEnabled(data.user !== null && data.analytics === true)
         setUser(data.user)
         setAccount({
           authLevel: data.authLevel ?? 'full',
@@ -75,9 +79,11 @@ export function useHostedAuth(): HostedAuthState {
           canCreateWorkspaces: data.canCreateWorkspaces ?? false,
         })
       } else {
+        setAnalyticsEnabled(false)
         setUser(null)
       }
     } catch {
+      setAnalyticsEnabled(false)
       setUser(null)
     } finally {
       setInitialized(true)
@@ -90,6 +96,7 @@ export function useHostedAuth(): HostedAuthState {
     } catch {
       // Cookie may already be gone; clearing local state is what matters
     }
+    setAnalyticsEnabled(false)
     setUser(null)
   }, [])
 

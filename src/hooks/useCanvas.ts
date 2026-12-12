@@ -13,6 +13,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { CanvasItem, CanvasItemMeta, PreviewLaunchConfig, PreviewState, SnapshotViewport, WsClientMessage, WsServerMessage } from '../types'
 import { getPref, setPref, usePref } from '../lib/prefs'
 import { shownRevision, trimSessionMap } from '../lib/canvas'
+import { track } from '../lib/analytics'
 
 export interface CanvasContent {
   content: string
@@ -223,8 +224,11 @@ export function useCanvas(sessionId: string | null, send: (msg: WsClientMessage)
   }, [sessionId])
 
   const select = useCallback((itemId: string) => {
-    if (sessionId) updateSessionState(sessionId, { itemId, open: true })
-  }, [sessionId])
+    if (!sessionId) return
+    updateSessionState(sessionId, { itemId, open: true })
+    const item = items.find(i => i.id === itemId)
+    if (item) track('canvas_item_opened', { kind: item.kind })
+  }, [sessionId, items])
 
   const step = useCallback((dir: -1 | 1) => {
     if (!sessionId || items.length < 2 || !selected) return
@@ -261,6 +265,7 @@ export function useCanvas(sessionId: string | null, send: (msg: WsClientMessage)
     const shown = item.pinnedRevision ?? item.latest
     setViewRev(prev => ({ ...prev, [`${sessionId}/${itemId}`]: item.revisions.some(r => r.n === n) && n !== shown ? n : undefined }))
     updateSessionState(sessionId, { itemId, open: true })
+    track('canvas_item_opened', { kind: item.kind })
   }, [sessionId, items])
 
   const showRevision = useCallback((n: number | null) => {

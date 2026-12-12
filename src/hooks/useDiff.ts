@@ -12,6 +12,7 @@
 
 import { useState, useCallback, useRef, useEffect } from 'react'
 import type { DiffFile, DiffSummary, DiffScope, DiffView, DiffReview, DiffFileStatus, WsClientMessage, WsServerMessage } from '../types'
+import { track } from '../lib/analytics'
 
 /** Read-only commands whose tool_done should NOT trigger a diff refresh. */
 const READ_ONLY_PREFIXES = [
@@ -90,6 +91,7 @@ export function useDiff({ send, isOpen, sessionId, defaultView, root }: UseDiffO
     lastRequestIdRef.current++
     setLoading(true)
     send({ type: 'discard_changes', scope: view, paths, statuses, ...(rootRef.current ? { root: rootRef.current } : {}) })
+    track('changes_discarded', { target: paths ? 'file' : 'all' })
   }, [send])
 
   // Each session (and each attached folder) starts on its default view with a clean slate.

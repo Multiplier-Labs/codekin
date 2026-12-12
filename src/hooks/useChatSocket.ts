@@ -16,6 +16,7 @@ import type { WsClientMessage, WsServerMessage, ChatMessage, TaskItem, Permissio
 import { usePromptState } from './usePromptState'
 import { useWsConnection } from './useWsConnection'
 import { getPref, setPref } from '../lib/prefs'
+import { track } from '../lib/analytics'
 
 /** A model chosen explicitly for a new session (with its effort, if any). */
 export interface CreateSessionModel {
@@ -240,6 +241,8 @@ export function useChatSocket({
   const [thinkingSummary, setThinkingSummary] = useState<string | null>(null)
   const promptState = usePromptState()
   const currentSessionId = useRef<string | null>(null)
+  /** Whether the create now awaiting its `session_created` asked for a worktree. */
+  const createAskedWorktree = useRef(false)
   /** Message cap: MAX_BROWSER_MESSAGES, raised by each page of earlier messages the reader loads. */
   const capRef = useRef(MAX_BROWSER_MESSAGES)
   /**
@@ -418,6 +421,7 @@ export function useChatSocket({
         setSessionProvider(msg.provider ?? null)
         setCurrentModel(msg.model ?? null)
         setCurrentEffort(msg.effort ?? null)
+        track('session_created', { agent: msg.provider ?? 'claude', worktree: createAskedWorktree.current })
         callbacksRef.current.onSessionCreated?.(msg.sessionId)
         break
 
@@ -608,6 +612,7 @@ export function useChatSocket({
 
   const createSession = useCallback((name: string, workingDir: string, useWorktree?: boolean, permissionMode?: PermissionMode, provider?: import('../types').CodingProvider, explicit?: CreateSessionModel) => {
     flushEffort()
+    createAskedWorktree.current = useWorktree === true
     // A caller that chose the model itself (the new-session composer) passes
     // it for any provider.
     if (explicit?.model) {
@@ -641,9 +646,13 @@ export function useChatSocket({
   const sendPromptResponse = useCallback((value: string | string[]) => {
     const requestId = activePrompt?.requestId
     send({ type: 'prompt_response', value, requestId } as WsClientMessage)
+    // Only the decision on a tool approval: answers to the agent's questions are the user's words.
+    if (activePrompt?.promptType === 'permission' && (value === 'allow' || value === 'always_allow' || value === 'deny')) {
+      track('tool_approval_answered', { decision: value })
+    }
     if (requestId) promptState.dismiss(requestId)
     setIsProcessing(true)
-  }, [send, activePrompt?.requestId, promptState])
+  }, [send, activePrompt?.requestId, activePrompt?.promptType, promptState])
 
   const leaveSession = useCallback(() => {
     flushEffort()

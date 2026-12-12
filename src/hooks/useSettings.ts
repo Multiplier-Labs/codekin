@@ -10,7 +10,8 @@
 import { useCallback, useMemo, useSyncExternalStore } from 'react'
 import type { Settings } from '../types'
 import { DEFAULT_THEME, isThemeId } from '../themes/registry'
-import { setPref, usePref } from '../lib/prefs'
+import { getPref, setPref, usePref } from '../lib/prefs'
+import { track } from '../lib/analytics'
 
 const STORAGE_KEY = 'codekin-settings'
 
@@ -98,7 +99,10 @@ export function useSettings() {
   const settings = useMemo<Settings>(() => ({ token, fontSize: FONT_SIZE, theme }), [token, theme])
 
   const updateSettings = useCallback((patch: Partial<Settings>) => {
-    if (patch.theme !== undefined) setPref('theme', patch.theme)
+    if (patch.theme !== undefined && patch.theme !== getPref('theme')) {
+      setPref('theme', patch.theme)
+      track('settings_changed', { section: 'appearance' })
+    }
     if (patch.token !== undefined) setToken(patch.token)
   }, [])
 

@@ -9,6 +9,7 @@
  */
 
 import { useState, useCallback, useEffect } from 'react'
+import { SETTINGS_SECTIONS, type ScreenRoute } from '../../server/relay/analytics-events'
 
 interface RouteState {
   path: string
@@ -69,6 +70,26 @@ export function parsePath(pathname: string): RouteState {
     view: 'chat',
     automationsTab: null,
     settingsSection: null,
+  }
+}
+
+/**
+ * The route as a template, for analytics: which screen, never the session
+ * id, repo or anything else the address carries. A Settings section counts
+ * only when it is one of the app's own.
+ */
+export function routeTemplate(route: Pick<RouteState, 'view' | 'sessionId' | 'settingsSection'>): ScreenRoute {
+  switch (route.view) {
+    case 'new': return '/new'
+    case 'tasks': return '/tasks'
+    case 'automations': return '/automations'
+    case 'orchestrator': return '/joe'
+    case 'maintenance': return '/maintenance/:repo'
+    case 'settings': {
+      const section = SETTINGS_SECTIONS.find(s => s === route.settingsSection)
+      return section ? `/settings/${section}` : '/settings'
+    }
+    default: return route.sessionId ? '/s/:id' : '/'
   }
 }
 

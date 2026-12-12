@@ -13,6 +13,7 @@ import { groupKey } from './useSessionOrchestration'
 import { uploadAndBuildMessage } from '../lib/ccApi'
 import { resolveBuiltinAlias, BUNDLED_SKILLS } from '../lib/slashCommands'
 import { parseJoeAddress } from '../lib/joeAddress'
+import { track } from '../lib/analytics'
 
 /** Set of bundled skill command names for fast lookup. */
 const BUNDLED_COMMANDS = new Set(BUNDLED_SKILLS.map(s => s.command))
@@ -104,11 +105,13 @@ export function useSendMessage({
       const content = skill.content.replace(/\$ARGUMENTS/g, args || '(no arguments provided)')
       const parts = [`[Skill: ${skill.name}]`, '', content]
       if (args) parts.push('', `User instructions: ${args}`)
+      track('skill_used', { source: 'custom' })
       return { expanded: parts.join('\n'), displayText: text, handled: false }
     }
 
     // 3. Bundled skills — send as-is so Claude's Skill tool handles them
     if (BUNDLED_COMMANDS.has(command)) {
+      track('skill_used', { source: 'bundled' })
       return { expanded: text, displayText: text, handled: false }
     }
 
@@ -151,6 +154,7 @@ export function useSendMessage({
     const hasConflict = !!activeWorkingDir &&
       sessions.some(s => groupKey(s) === activeWorkingDir && s.isProcessing && s.id !== activeSessionId)
     if (queueEnabled && activeSessionId && (isAlreadyTentative || hasConflict)) {
+      track('prompt_sent', { has_attachments: pendingFiles.length > 0, queued: true })
       if (pendingFiles.length > 0) {
         setSessionPendingFiles(prev => ({ ...prev, [activeSessionId]: [] }))
         setUploadStatus('Uploading files...')
@@ -173,6 +177,7 @@ export function useSendMessage({
     const files = pendingFiles
     if (files.length === 0) {
       sendInput(docsPrefix + expanded, displayText)
+      track('prompt_sent', { has_attachments: false, queued: false })
       return
     }
     setUploadStatus('Uploading files...')
@@ -181,6 +186,7 @@ export function useSendMessage({
       if (activeSessionId) setSessionPendingFiles(prev => ({ ...prev, [activeSessionId]: [] }))
       setUploadStatus(null)
       sendInput(message)
+      track('prompt_sent', { has_attachments: true, queued: false })
     } catch (err) {
       setUploadStatus(`Upload failed: ${err instanceof Error ? err.message : 'unknown error'}`)
       setTimeout(() => setUploadStatus(null), 3000)
