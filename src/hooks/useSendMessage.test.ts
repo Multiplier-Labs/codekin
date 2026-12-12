@@ -3,7 +3,7 @@
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 ;(globalThis as any).IS_REACT_ACT_ENVIRONMENT = true
 
-import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { createElement, act } from 'react'
 import { createRoot } from 'react-dom/client'
 
@@ -32,6 +32,7 @@ vi.mock('../lib/slashCommands', () => ({
 }))
 
 import { useSendMessage } from './useSendMessage'
+import { setAnalyticsSink } from '../lib/analytics'
 
 /* Minimal renderHook using React 19's act + createRoot */
 function renderHook<T>(hookFn: () => T): { result: { current: T }; unmount: () => void; rerender: (hookFn: () => T) => void } {
@@ -394,6 +395,60 @@ describe('useSendMessage', () => {
 
       // New session has no files
       expect(result.current.pendingFiles).toEqual([])
+    })
+  })
+
+  // ---------------------------------------------------------------------------
+  // Analytics (docs/ANALYTICS.md): that a prompt was sent, never what it said
+  // ---------------------------------------------------------------------------
+
+  describe('analytics', () => {
+    const sink = vi.fn()
+    beforeEach(() => { setAnalyticsSink(sink) })
+    afterEach(() => { setAnalyticsSink(null) })
+
+    it('reports a sent prompt without its text, and whether files went with it', async () => {
+      const opts = makeOptions()
+      const { result } = renderHook(() => useSendMessage(opts))
+      await act(async () => { await result.current.handleSend('rename the payroll module') })
+      expect(sink.mock.calls).toEqual([['prompt_sent', { has_attachments: false, queued: false }]])
+
+      sink.mockClear()
+      act(() => { result.current.addFiles([new File(['x'], 'salaries.csv')]) })
+      await act(async () => { await result.current.handleSend('and read this') })
+      expect(sink.mock.calls).toEqual([['prompt_sent', { has_attachments: true, queued: false }]])
+      expect(JSON.stringify(sink.mock.calls)).not.toMatch(/payroll|salaries|read this/)
+    })
+
+    it('reports a queued prompt as queued', async () => {
+      const opts = makeOptions({
+        queueEnabled: true,
+        sessions: [
+          { id: 'sess-1', workingDir: '/repo', groupDir: null, isProcessing: false },
+          { id: 'sess-2', workingDir: '/repo', groupDir: null, isProcessing: true },
+        ],
+      })
+      const { result } = renderHook(() => useSendMessage(opts))
+      await act(async () => { await result.current.handleSend('wait for the other one') })
+      expect(opts.sendInput).not.toHaveBeenCalled()
+      expect(sink.mock.calls).toEqual([['prompt_sent', { has_attachments: false, queued: true }]])
+    })
+
+    it('reports a skill by where it comes from, never by name, and nothing for a built-in command', async () => {
+      const opts = makeOptions({
+        allSkills: [{ id: 's1', name: 'Payroll audit', description: '', command: '/payroll-audit', content: 'Audit $ARGUMENTS' }],
+      })
+      const { result } = renderHook(() => useSendMessage(opts))
+      await act(async () => { await result.current.handleSend('/payroll-audit Q3') })
+      await act(async () => { await result.current.handleSend('/commit') })
+      await act(async () => { await result.current.handleSend('/clear') })
+      expect(sink.mock.calls).toEqual([
+        ['skill_used', { source: 'custom' }],
+        ['prompt_sent', { has_attachments: false, queued: false }],
+        ['skill_used', { source: 'bundled' }],
+        ['prompt_sent', { has_attachments: false, queued: false }],
+      ])
+      expect(JSON.stringify(sink.mock.calls)).not.toMatch(/payroll/i)
     })
   })
 })

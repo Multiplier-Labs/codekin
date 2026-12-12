@@ -9,6 +9,7 @@
 
 import { useState, useCallback, useRef, useEffect } from 'react'
 import type { DiffView, ReviewComment, WsClientMessage, WsServerMessage } from '../types'
+import { track } from '../lib/analytics'
 
 export interface NewCommentInput {
   path: string
@@ -88,6 +89,7 @@ export function useReviewComments({ send, isOpen, sessionId }: UseReviewComments
     setError(null)
     setSending(true)
     send({ type: 'review_feedback_send', ids, includeStale })
+    track('review_comments_sent', { comment_count: ids.length })
   }, [send])
 
   return { comments, error, sending, add, update, remove, sendToAgent, handleMessage, clearError: () => { setError(null) } }

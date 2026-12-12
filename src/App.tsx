@@ -22,7 +22,8 @@ import { useSessions } from './hooks/useSessions'
 import { useAttentionNotifications } from './hooks/useAttentionNotifications'
 import { useChatSocket } from './hooks/useChatSocket'
 import { usePageVisibility } from './hooks/usePageVisibility'
-import { useRouter } from './hooks/useRouter'
+import { routeTemplate, useRouter } from './hooks/useRouter'
+import { track } from './lib/analytics'
 import { useTentativeQueue } from './hooks/useTentativeQueue'
 import { useSessionOrchestration } from './hooks/useSessionOrchestration'
 import { useDocsBrowser } from './hooks/useDocsBrowser'
@@ -134,6 +135,9 @@ function AppMain({ onSwitchMachine, onDisconnectMachine }: AppProps) {
   const { sessions, rename: renameSession, archive: archiveSession, refresh: refreshSessions } = useSessions(settings.token)
   const { queues: tentativeQueues, addToQueue, clearQueue } = useTentativeQueue()
   const { sessionId: urlSessionId, view, automationsTab, settingsSection, maintenanceRepo, path: routePath, navigate } = useRouter()
+
+  const screenRoute = routeTemplate({ view, sessionId: urlSessionId, settingsSection })
+  useEffect(() => { track('screen_viewed', { route: screenRoute }) }, [screenRoute])
 
   // Canonicalize the pre-unification routes: /workflows and /loops render the
   // Automations view (with the matching tab); the URL becomes /automations.
@@ -314,6 +318,7 @@ function AppMain({ onSwitchMachine, onDisconnectMachine }: AppProps) {
       if (created) {
         // The server holds input until the agent (and any worktree) is ready.
         sendInputRef.current(created.firstMessage)
+        track('prompt_sent', { has_attachments: created.hasAttachments === true, queued: false })
         rememberPlace(created.place)
         return
       }
@@ -391,6 +396,7 @@ function AppMain({ onSwitchMachine, onDisconnectMachine }: AppProps) {
   const handlePermissionModeChange = useCallback((mode: PermissionMode) => {
     permissionModeRef.current = mode
     setPermissionMode(mode)
+    track('permission_mode_changed', { mode })
   }, [setPermissionMode])
 
   // Provider is per-session; the default for new sessions is a stored pref
@@ -629,6 +635,7 @@ function AppMain({ onSwitchMachine, onDisconnectMachine }: AppProps) {
       : remembered && option.efforts.some(e => e.id === remembered) ? remembered
       : option.defaultEffort ?? null
     setModel(model, effort)
+    track('model_changed', { agent: activeSessionProvider })
     if (activeSessionProvider === 'opencode') {
       setPref('opencodeModel', model)
     } else if (activeSessionProvider === 'codex') {
@@ -653,6 +660,7 @@ function AppMain({ onSwitchMachine, onDisconnectMachine }: AppProps) {
   const handleProviderChange = useCallback((provider: CodingProvider, carryContext: boolean) => {
     setProvider(provider, carryContext)
     setPref('provider', provider)
+    track('agent_changed', { agent: provider, carry_context: carryContext })
     void refreshSessions()
   }, [setProvider, refreshSessions])
 
@@ -697,7 +705,7 @@ function AppMain({ onSwitchMachine, onDisconnectMachine }: AppProps) {
       createSession: (name, workingDir, worktree, mode, provider, explicit, start) => {
         // From here a server error lands in onError, which restores the draft;
         // session_created sends the first message.
-        draft.awaitCreated({ firstMessage: start.firstMessage, place: start.place })
+        draft.awaitCreated({ firstMessage: start.firstMessage, place: start.place, hasAttachments: files.length > 0 })
         wsCreateSession(name, workingDir, worktree, mode, provider, explicit)
       },
       onProgress: draft.setProgress,
@@ -910,6 +918,7 @@ function AppMain({ onSwitchMachine, onDisconnectMachine }: AppProps) {
 
   const handleSendModule = useCallback((mod: { name: string; content: string }) => {
     sendInput(`[Module: ${mod.name}]\n\n${mod.content}`)
+    track('module_used', {})
   }, [sendInput])
 
   const skillGroups = [
@@ -1302,6 +1311,7 @@ function AppMain({ onSwitchMachine, onDisconnectMachine }: AppProps) {
                must not change the default provider for new sessions. */
             onProviderChange={(provider, carryContext) => {
               setProvider(provider, carryContext)
+              track('agent_changed', { agent: provider, carry_context: carryContext })
               void refreshSessions()
               void joeStatus.refresh()
             }}

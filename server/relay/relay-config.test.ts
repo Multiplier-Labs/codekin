@@ -1,6 +1,6 @@
 /** The public access-request link is shown on the sign-in page, so only safe schemes pass. */
 import { describe, it, expect, vi } from 'vitest'
-import { parseAccessRequestUrl, parseCanvasSandboxOrigin } from './relay-config.js'
+import { parseAccessRequestUrl, parseAnalyticsUrl, parseCanvasSandboxOrigin } from './relay-config.js'
 
 describe('parseAccessRequestUrl', () => {
   it('accepts https and mailto', () => {
@@ -47,4 +47,27 @@ describe('parseCanvasSandboxOrigin', () => {
       warn.mockRestore()
     },
   )
+})
+
+/** The analytics instance's base URL: the batch path is appended to it, so no trailing slash, query or credentials. */
+describe('parseAnalyticsUrl', () => {
+  it('keeps the origin and any path prefix, without a trailing slash', () => {
+    expect(parseAnalyticsUrl(' https://analytics.example.com/ ')).toBe('https://analytics.example.com')
+    expect(parseAnalyticsUrl('https://example.com/trailmeter//')).toBe('https://example.com/trailmeter')
+    expect(parseAnalyticsUrl('http://127.0.0.1:8080')).toBe('http://127.0.0.1:8080')
+    expect(parseAnalyticsUrl('https://user:pass@analytics.example.com/?x=1#y')).toBe('https://analytics.example.com')
+  })
+
+  it('treats empty as unset, without a warning', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    expect(parseAnalyticsUrl('')).toBeUndefined()
+    expect(warn).not.toHaveBeenCalled()
+    warn.mockRestore()
+  })
+
+  it.each(['analytics.example.com', 'ftp://analytics.example.com', 'javascript:alert(1)'])('rejects %j', raw => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    expect(parseAnalyticsUrl(raw)).toBeUndefined()
+    warn.mockRestore()
+  })
 })

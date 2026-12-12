@@ -4,6 +4,7 @@
  */
 
 import { request, type RequestOptions } from './request'
+import { track } from './analytics'
 
 const BASE = '/api/routines'
 
@@ -83,7 +84,9 @@ export async function listRoutineRuns(token: string, routineId: string, limit = 
 
 /** Run a routine's first step now, whatever its schedule. */
 export async function runRoutineNow(token: string, routineId: string): Promise<RoutineRun> {
-  return (await routines<{ run: RoutineRun }>(token, `/${encodeURIComponent(routineId)}/trigger`, { method: 'POST', error: 'Failed to start the routine' })).run
+  const { run } = await routines<{ run: RoutineRun }>(token, `/${encodeURIComponent(routineId)}/trigger`, { method: 'POST', error: 'Failed to start the routine' })
+  track('workflow_run_started', { kind: 'routine' })
+  return run
 }
 
 /** Start a waiting follow-up step now instead of at its due time. */

@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Optional product analytics for the hosted web app.** A relay with `RELAY_ANALYTICS_URL` and `RELAY_ANALYTICS_KEY` set sends a short, fixed list of events to a Trailmeter instance: sign-ups, sign-ins and pairings recorded by the relay, and interface events (a screen viewed, a session created, a prompt sent) that the web app posts to its own relay at `POST /api/telemetry/events`. Events carry the relay's own user id and fixed words, booleans and counts: never prompts, names of sessions, repositories, files or machines, GitHub identities, IP addresses or user agents. The browser never contacts the analytics service, so the CSP is unchanged. Off by default; the local server and the desktop app send nothing and have no setting for it. The full list is in `docs/ANALYTICS.md`.
+
 ## [0.14.5] - 2026-12-12
 
 ### Added

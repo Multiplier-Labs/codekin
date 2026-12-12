@@ -34,6 +34,7 @@ import {
 } from './mfa.js'
 import type { AuthLevel } from './mfa.js'
 import type { GithubIdentity } from './invitations.js'
+import { analyticsEnabled, track } from './analytics.js'
 
 const GITHUB_AUTHORIZE_URL = 'https://github.com/login/oauth/authorize'
 const GITHUB_TOKEN_URL = 'https://github.com/login/oauth/access_token'
@@ -97,6 +98,11 @@ export interface SessionExtras {
   mfaVerifiedAt?: number
 }
 
+/** How a session's requests arrive, for analytics: the desktop app's window onto this relay, or a browser. */
+export function sessionSurface(req: Request): 'web' | 'desktop' {
+  return req.session.client === 'desktop' ? 'desktop' : 'web'
+}
+
 function toError(err: unknown): Error {
   return err instanceof Error ? err : new Error(String(err))
 }
@@ -151,6 +157,8 @@ export async function establishSession(
   if (extras.client) req.session.client = extras.client
   if (extras.clientUserAgent) req.session.clientUserAgent = extras.clientUserAgent
   await saveSession(req)
+  // A sign-in that still owes a second factor is counted when that is given (markMfaVerified).
+  if (level === 'full' && user.status === 'active') track('user_logged_in', user.id, { method, surface: sessionSurface(req) })
 }
 
 /**
@@ -160,7 +168,8 @@ export async function establishSession(
  * bound to it stay connected.
  */
 export async function markMfaVerified(req: Request): Promise<void> {
-  if (req.session.authLevel !== 'full') {
+  const completesSignIn = req.session.authLevel !== 'full'
+  if (completesSignIn) {
     const { user, authMethod, authenticatedAt, client, clientUserAgent } = req.session
     await regenerateSession(req)
     req.session.user = user
@@ -173,6 +182,8 @@ export async function markMfaVerified(req: Request): Promise<void> {
   delete req.session.partialSince
   req.session.mfaVerifiedAt = Date.now()
   await saveSession(req)
+  const signedIn = completesSignIn ? req.session.user : undefined
+  if (signedIn && req.session.authMethod) track('user_logged_in', signedIn.id, { method: req.session.authMethod, surface: sessionSurface(req) })
 }
 
 /**
@@ -389,6 +400,7 @@ export function createRelayAuthRouter({
         return
       }
       const user = upsertUserFromGithub(db, profile, accessPolicy, { admitViaInvitation: invite?.ok === true })
+      if (!existing) track('user_signed_up', user.id, { invited: invite?.ok === true })
 
       // Accept before settling the auth level: joining as an admin, or into a
       // workspace that requires 2FA, changes what this sign-in must complete.
@@ -404,6 +416,7 @@ export function createRelayAuthRouter({
             ...requestAuditMeta(req),
             metadata: { role: accepted.role, alreadyMember: accepted.alreadyMember },
           })
+          if (!accepted.alreadyMember) track('invitation_accepted', user.id, { role: accepted.role })
           destination = `/?joined=${encodeURIComponent(accepted.workspaceId)}`
         } else {
           recordAuditEvent(db, {
@@ -431,11 +444,15 @@ export function createRelayAuthRouter({
   router.post('/api/auth/logout', (req, res, next) => {
     const sessionId = req.sessionID
     const userId = req.session.user?.id ?? null
+    const surface = sessionSurface(req)
     destroySession(req)
       .then(() => {
         // The HTTP session is gone; sockets it opened must not outlive it.
         disconnectSession?.(sessionId, 'logged out')
-        if (userId) recordAuditEvent(db, { kind: 'logout', actorUserId: userId, ...requestAuditMeta(req) })
+        if (userId) {
+          recordAuditEvent(db, { kind: 'logout', actorUserId: userId, ...requestAuditMeta(req) })
+          track('user_logged_out', userId, { scope: 'session', surface })
+        }
         res.clearCookie('codekin_relay_sid')
         res.json({ success: true })
       })
@@ -461,6 +478,7 @@ export function createRelayAuthRouter({
         ...requestAuditMeta(req),
         metadata: { sessions: destroyed, deviceLinks: linksRevoked, desktopCodes: desktopCodesRevoked },
       })
+      track('user_logged_out', userId, { scope: 'all', surface: sessionSurface(req) })
       destroySession(req)
         .then(() => {
           res.clearCookie('codekin_relay_sid')
@@ -503,6 +521,9 @@ export function createRelayAuthRouter({
       canCreateWorkspaces: full && canCreateWorkspaces(current, config),
       preferences: full ? getUserPreferences(db, current.id) : null,
       client: req.session.client ?? 'browser',
+      // Product analytics is configured (docs/ANALYTICS.md): the app may post
+      // interface events to this relay. Never where they go, or the key.
+      ...(full && analyticsEnabled() ? { analytics: true } : {}),
     })
   })
 

@@ -350,6 +350,8 @@ misconfiguration fails at start rather than at first login.
 | `RELAY_CANVAS_SANDBOX_ORIGIN` | no | The web app's Canvas sandbox origin (its `VITE_CANVAS_SANDBOX_ORIGIN`); served by `GET /api/relay/info` so the desktop app's location window may load it. `https:` only (plain `http:` on loopback) |
 | `RELAY_ERROR_DSN` | no | Sentry-API DSN (GlitchTip, Sentry) for the relay's errors; unset = no reporting. Only type, scrubbed message and stack frames are sent |
 | `RELAY_BROWSER_ERROR_DSN` | no | DSN for web-app errors tunnelled through `POST /api/telemetry/errors`; defaults to `RELAY_ERROR_DSN` |
+| `RELAY_ANALYTICS_URL` | no | Base URL of a Trailmeter instance for product analytics; on only together with `RELAY_ANALYTICS_KEY`, unset = nothing is sent. Only the events and properties listed in [ANALYTICS.md](ANALYTICS.md) leave, keyed by the relay's own user id; the web app's go through `POST /api/telemetry/events` |
+| `RELAY_ANALYTICS_KEY` | no | Server key of that instance (secret; never sent to a browser or logged) |
 | `RELAY_STAGING` | no | `1` on a test deployment only: STAGING badge, `noindex`, and `relay-admin-cli mint-session <github-id>` for the gate suite (`scripts/staging/gate.mjs`) |
 | `RELAY_ABUSE_POLICY_FILE` | no | JSON abuse-signal rules, read at boot (a malformed file stops the relay). Flags appear in Settings → Accounts → Abuse review. Unset = nothing evaluated |
 | `RELAY_QUOTAS_FILE` | no | JSON file of usage limits, read at boot (restart to apply changes; a malformed file stops the relay). Unset = unlimited. Format and the list of quotas: [RELAY-HARDENING.md §6](RELAY-HARDENING.md#6-quotas-and-abuse-hooks) |

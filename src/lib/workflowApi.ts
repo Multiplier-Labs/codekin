@@ -5,6 +5,7 @@
  */
 
 import { request, type RequestOptions } from './request'
+import { track } from './analytics'
 
 const BASE = '/api/workflows'
 
@@ -135,7 +136,9 @@ export async function triggerRun(
   kind: string,
   input: Record<string, unknown> = {}
 ): Promise<WorkflowRun> {
-  return (await workflows<{ run: WorkflowRun }>(token, `/runs`, { method: 'POST', body: { kind, input }, error: 'Failed to trigger run' })).run
+  const { run } = await workflows<{ run: WorkflowRun }>(token, `/runs`, { method: 'POST', body: { kind, input }, error: 'Failed to trigger run' })
+  track('workflow_run_started', { kind: 'workflow' })
+  return run
 }
 
 /** Cancel a running or queued workflow run. */
@@ -193,7 +196,9 @@ export async function listRepoActivity(token: string): Promise<RepoActivity[]> {
 
 /** Manually trigger a scheduled workflow, creating a new run. */
 export async function triggerSchedule(token: string, id: string): Promise<WorkflowRun> {
-  return (await workflows<{ run: WorkflowRun }>(token, `/schedules/${id}/trigger`, { method: 'POST', error: 'Failed to trigger schedule' })).run
+  const { run } = await workflows<{ run: WorkflowRun }>(token, `/schedules/${id}/trigger`, { method: 'POST', error: 'Failed to trigger schedule' })
+  track('workflow_run_started', { kind: 'workflow' })
+  return run
 }
 
 // ---------------------------------------------------------------------------

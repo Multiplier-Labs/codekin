@@ -7,6 +7,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { createElement, act } from 'react'
 import { createRoot } from 'react-dom/client'
 import type { WsServerMessage, ChatMessage } from '../types'
+import { setAnalyticsSink } from '../lib/analytics'
 
 // Mock checkAuthSession to resolve immediately (prevents async reconnect blocking with fake timers)
 vi.mock('../lib/ccApi', async (importOriginal) => {
@@ -1196,6 +1197,51 @@ describe('useChatSocket hook', () => {
       resetPrefsForTest()
       const { result, unmount } = setupConnected()
       expect(result.current.currentPermissionMode).toBe('acceptEdits')
+      unmount()
+    })
+  })
+
+  /** Analytics (docs/ANALYTICS.md): the fact and a fixed word, never the session, its folder or an answer's text. */
+  describe('analytics', () => {
+    const sink = vi.fn()
+    beforeEach(() => {
+      sink.mockClear()
+      setAnalyticsSink(sink)
+    })
+    afterEach(() => { setAnalyticsSink(null) })
+
+    const created = (extra: Record<string, unknown> = {}) =>
+      ({ type: 'session_created', sessionId: 's1', sessionName: 'hub:payroll', workingDir: '/home/me/payroll', ...extra }) as WsServerMessage
+
+    it('reports a session once the machine confirms it, with its agent and whether a worktree was asked for', () => {
+      const { result, unmount } = setupConnected()
+      const ws = MockWebSocket.latest()
+      act(() => { result.current.createSession('hub:payroll', '/home/me/payroll', true, 'plan', 'codex') })
+      expect(sink).not.toHaveBeenCalled()
+      act(() => ws.simulateMessage(created({ provider: 'codex', model: 'some-model' })))
+      expect(sink.mock.calls).toEqual([['session_created', { agent: 'codex', worktree: true }]])
+      expect(JSON.stringify(sink.mock.calls)).not.toMatch(/payroll|s1|some-model/)
+      unmount()
+    })
+
+    it('reports the decision on a tool approval, and nothing for an answer to a question', () => {
+      const { result, unmount } = setupConnected()
+      const ws = MockWebSocket.latest()
+      act(() => ws.simulateMessage(created()))
+      sink.mockClear()
+      const prompt = (promptType: string, requestId: string) => ({
+        type: 'prompt', promptType, question: 'Run rm -rf build?', requestId,
+        options: [{ label: 'Allow', value: 'allow' }, { label: 'Deny', value: 'deny' }],
+      }) as WsServerMessage
+
+      act(() => ws.simulateMessage(prompt('permission', 'r1')))
+      act(() => { result.current.sendPromptResponse('deny') })
+      act(() => ws.simulateMessage(prompt('question', 'r2')))
+      act(() => { result.current.sendPromptResponse('deny') })
+      act(() => ws.simulateMessage(prompt('permission', 'r3')))
+      act(() => { result.current.sendPromptResponse('use the staging database instead') })
+
+      expect(sink.mock.calls).toEqual([['tool_approval_answered', { decision: 'deny' }]])
       unmount()
     })
   })

@@ -1,5 +1,5 @@
 /** End-to-end tests for the GitHub OAuth flow with a mocked GitHub and a real express app. */
-import { describe, it, expect, afterEach, vi } from 'vitest'
+import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest'
 import express from 'express'
 import session from 'express-session'
 import type { AddressInfo } from 'net'
@@ -9,6 +9,7 @@ import { openControlPlaneDb } from './control-plane-db.js'
 import { SqliteSessionStore } from './sqlite-session-store.js'
 import { createRelayAuthRouter, createRequireActiveUser } from './relay-auth-routes.js'
 import type { RelayConfig } from './relay-config.js'
+import { installAnalytics } from './analytics.js'
 
 const CONFIG: RelayConfig = {
   port: 0,
@@ -422,5 +423,77 @@ describe('relay auth routes', () => {
     const cookie = await login()
     const signedIn = await (await fetch(`${baseUrl}/api/auth/config`, { headers: { cookie } })).json()
     expect(signedIn).toEqual(anonymous)
+  })
+
+  /** Product analytics (docs/ANALYTICS.md): what the sign-in routes record when a sender is installed. */
+  describe('analytics facts', () => {
+    const facts = vi.fn()
+    const MEMBERS: RelayConfig = { ...CONFIG, allowedGithubIds: [1, 2] }
+    const userIdOf = (githubId: number) => (db.prepare('SELECT id FROM users WHERE github_id = ?').get(githubId) as { id: string }).id
+
+    beforeEach(() => {
+      facts.mockClear()
+      installAnalytics({ track: facts })
+    })
+    afterEach(() => { installAnalytics(null) })
+
+    it('records the sign-up once, and every completed sign-in, under the relay\'s own user id', async () => {
+      await start(githubFetchMock({ id: 2, login: 'teammate' }), MEMBERS)
+      await login()
+      const userId = userIdOf(2)
+      expect(facts.mock.calls).toEqual([
+        ['user_signed_up', userId, { invited: false }],
+        ['user_logged_in', userId, { method: 'github', surface: 'web' }],
+      ])
+
+      facts.mockClear()
+      const cookie = await login()
+      expect(facts.mock.calls).toEqual([['user_logged_in', userId, { method: 'github', surface: 'web' }]])
+
+      facts.mockClear()
+      await fetch(`${baseUrl}/api/auth/logout`, { method: 'POST', headers: { cookie } })
+      expect(facts.mock.calls).toEqual([['user_logged_out', userId, { scope: 'session', surface: 'web' }]])
+    })
+
+    it('never sends the GitHub id, login, name or email', async () => {
+      await start(githubFetchMock({ id: 987654, login: 'teammate' }), { ...CONFIG, allowedGithubIds: [987654] })
+      await login()
+      const sent = JSON.stringify(facts.mock.calls)
+      for (const personal of ['987654', 'teammate', 'Name', 'p@example.com']) expect(sent).not.toContain(personal)
+    })
+
+    it('does not count a sign-in that still owes a second factor', async () => {
+      await start(githubFetchMock({ id: 1, login: 'alari76' }))
+      await login()
+      expect(facts.mock.calls).toEqual([['user_signed_up', userIdOf(1), { invited: false }]])
+    })
+
+    it('records logging out everywhere', async () => {
+      await start(githubFetchMock({ id: 2, login: 'teammate' }), MEMBERS)
+      const cookie = await login()
+      facts.mockClear()
+      await fetch(`${baseUrl}/api/auth/logout-all`, { method: 'POST', headers: { cookie } })
+      expect(facts.mock.calls).toEqual([['user_logged_out', userIdOf(2), { scope: 'all', surface: 'web' }]])
+    })
+
+    it('tells a signed-in app that analytics is on, and nothing about where events go', async () => {
+      await start(githubFetchMock({ id: 2, login: 'teammate' }), { ...MEMBERS, analyticsUrl: 'https://analytics.example.com', analyticsKey: 'tms_test-key_1' })
+      const cookie = await login()
+      const me = await (await fetch(`${baseUrl}/api/me`, { headers: { cookie } })).text()
+      expect((JSON.parse(me) as { analytics?: boolean }).analytics).toBe(true)
+      expect(me).not.toContain('analytics.example.com')
+      expect(me).not.toContain('tms_')
+      // Signed out, and on the public config endpoint: not a word.
+      expect(await (await fetch(`${baseUrl}/api/me`)).json()).toEqual({ user: null })
+      expect(await (await fetch(`${baseUrl}/api/auth/config`)).json()).toEqual({ inviteOnly: true })
+    })
+  })
+
+  it('says nothing about analytics when it is not configured', async () => {
+    await start(githubFetchMock({ id: 2, login: 'teammate' }), { ...CONFIG, allowedGithubIds: [1, 2] })
+    const cookie = await login()
+    const me = (await (await fetch(`${baseUrl}/api/me`, { headers: { cookie } })).json()) as Record<string, unknown>
+    expect(me.user).not.toBeNull()
+    expect('analytics' in me).toBe(false)
   })
 })

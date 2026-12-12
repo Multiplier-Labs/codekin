@@ -19,6 +19,8 @@ import type { CodingProvider, PermissionMode } from '../types'
 export interface PendingCreate {
   firstMessage: string
   place: DraftPlace
+  /** Files went up with the first message (for analytics; the message itself is never reported). */
+  hasAttachments?: boolean
 }
 
 export function useDraftState() {

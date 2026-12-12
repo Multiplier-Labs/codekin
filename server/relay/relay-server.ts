@@ -33,7 +33,11 @@ import { createWebauthnRouter } from './webauthn-routes.js'
 import { createAdminStatsRouter, createHealthRouter, EventLoopLagMonitor } from './health-routes.js'
 import { createCspReportRouter, CSP_REPORT_PATH } from './csp-report-routes.js'
 import { createErrorReporter, reportFromError, MAX_BROWSER_MESSAGE } from './error-reporting.js'
-import { createTelemetryRouter, TELEMETRY_ERRORS_PATH } from './telemetry-routes.js'
+import {
+  createTelemetryEventsRouter, createTelemetryRouter,
+  MAX_TELEMETRY_EVENTS_BYTES, TELEMETRY_ERRORS_PATH, TELEMETRY_EVENTS_PATH,
+} from './telemetry-routes.js'
+import { createAnalytics, installAnalytics } from './analytics.js'
 import { codekinPackageVersion } from './relay-credential.js'
 import { loadEntitlements } from './quotas.js'
 import { UsageMeter, pruneUsage } from './usage-meter.js'
@@ -92,6 +96,14 @@ process.on('uncaughtExceptionMonitor', (err, origin) => {
 // Browser errors from the hosted app: same origin only, small, rate-limited.
 app.use(TELEMETRY_ERRORS_PATH, ipRateLimiter(10, 60_000))
 app.use(createTelemetryRouter(config.publicUrl, browserErrorReporter))
+
+// Product analytics is off unless RELAY_ANALYTICS_URL and RELAY_ANALYTICS_KEY
+// are both set (docs/ANALYTICS.md). Interface events from the hosted app are
+// parsed here, ahead of the 1 MB JSON parser, so their own limit applies; the
+// route needs the session and is mounted after it.
+const analytics = createAnalytics(config, { appVersion: release })
+installAnalytics(analytics)
+app.use(TELEMETRY_EVENTS_PATH, ipRateLimiter(120, 60_000), express.json({ limit: MAX_TELEMETRY_EVENTS_BYTES }))
 
 app.use((_req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff')
@@ -188,6 +200,7 @@ const sessionMiddleware = session({
 
 app.use(sessionMiddleware)
 
+app.use(createTelemetryEventsRouter(db, config))
 app.use(createAbuseRouter(db, config, refreshAbuseThrottles))
 app.use(createAdminStatsRouter(db, config, () => ({
   machinesOnline: hub.onlineCount,
@@ -358,10 +371,12 @@ function shutdown() {
   hub.close()
   usageMeter.close()
   webhookIngress.close()
+  // Queued analytics events get one second to leave; the fallback below still bounds the exit.
+  const analyticsFlushed = analytics?.close() ?? Promise.resolve()
   server.close(() => {
     store.close()
     db.close()
-    process.exit(0)
+    void analyticsFlushed.then(() => process.exit(0))
   })
   // Fallback if connections keep the server open
   setTimeout(() => process.exit(0), 5000).unref()
