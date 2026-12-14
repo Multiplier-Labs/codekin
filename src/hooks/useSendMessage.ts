@@ -19,6 +19,7 @@ import { track } from '../lib/analytics'
 const BUNDLED_COMMANDS = new Set(BUNDLED_SKILLS.map(s => s.command))
 
 interface UseSendMessageOptions {
+  agent: import('../types').CodingProvider | 'unknown'
   token: string
   activeSessionId: string | null
   activeWorkingDir: string | null
@@ -37,6 +38,7 @@ interface UseSendMessageOptions {
 }
 
 export function useSendMessage({
+  agent,
   token,
   activeSessionId,
   activeWorkingDir,
@@ -154,13 +156,14 @@ export function useSendMessage({
     const hasConflict = !!activeWorkingDir &&
       sessions.some(s => groupKey(s) === activeWorkingDir && s.isProcessing && s.id !== activeSessionId)
     if (queueEnabled && activeSessionId && (isAlreadyTentative || hasConflict)) {
-      track('prompt_sent', { has_attachments: pendingFiles.length > 0, queued: true })
+      let attached = false
       if (pendingFiles.length > 0) {
         setSessionPendingFiles(prev => ({ ...prev, [activeSessionId]: [] }))
         setUploadStatus('Uploading files...')
         try {
           const message = await uploadAndBuildMessage(token, pendingFiles, docsPrefix + expanded)
           addToQueue(activeSessionId, message)
+          attached = true
           setUploadStatus(null)
         } catch (err) {
           // Upload failed — queue text only so the message isn't lost
@@ -171,13 +174,14 @@ export function useSendMessage({
       } else {
         addToQueue(activeSessionId, docsPrefix + expanded)
       }
+      track('prompt_sent', { agent, first_message: false, has_attachments: attached, queued: true })
       return
     }
 
     const files = pendingFiles
     if (files.length === 0) {
       sendInput(docsPrefix + expanded, displayText)
-      track('prompt_sent', { has_attachments: false, queued: false })
+      track('prompt_sent', { agent, first_message: false, has_attachments: false, queued: false })
       return
     }
     setUploadStatus('Uploading files...')
@@ -186,12 +190,12 @@ export function useSendMessage({
       if (activeSessionId) setSessionPendingFiles(prev => ({ ...prev, [activeSessionId]: [] }))
       setUploadStatus(null)
       sendInput(message)
-      track('prompt_sent', { has_attachments: true, queued: false })
+      track('prompt_sent', { agent, first_message: false, has_attachments: true, queued: false })
     } catch (err) {
       setUploadStatus(`Upload failed: ${err instanceof Error ? err.message : 'unknown error'}`)
       setTimeout(() => setUploadStatus(null), 3000)
     }
-  }, [token, activeSessionId, activeWorkingDir, sessions, tentativeQueues, addToQueue, pendingFiles, processSlashCommand, sendInput, docsContext.isOpen, docsContext.selectedFile, docsContext.repoWorkingDir, queueEnabled, askJoe, agentName])
+  }, [agent, token, activeSessionId, activeWorkingDir, sessions, tentativeQueues, addToQueue, pendingFiles, processSlashCommand, sendInput, docsContext.isOpen, docsContext.selectedFile, docsContext.repoWorkingDir, queueEnabled, askJoe, agentName])
 
   const handleExecuteTentative = useCallback(async (sessionId: string) => {
     const queue = tentativeQueues[sessionId] ?? []

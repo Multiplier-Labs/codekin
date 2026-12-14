@@ -56,7 +56,7 @@ function nextKey(): string { return `m${++msgKeyCounter}` }
 
 interface UseChatSocketOptions {
   token: string
-  onSessionCreated?: (sessionId: string) => void
+  onSessionCreated?: (sessionId: string, agent: import('../types').CodingProvider) => void
   onSessionJoined?: (sessionId: string) => void
   onSessionRenamed?: (sessionId: string, name: string) => void
   onSessionsUpdated?: () => void
@@ -422,7 +422,7 @@ export function useChatSocket({
         setCurrentModel(msg.model ?? null)
         setCurrentEffort(msg.effort ?? null)
         track('session_created', { agent: msg.provider ?? 'claude', worktree: createAskedWorktree.current })
-        callbacksRef.current.onSessionCreated?.(msg.sessionId)
+        callbacksRef.current.onSessionCreated?.(msg.sessionId, msg.provider ?? 'claude')
         break
 
       case 'session_joined': {

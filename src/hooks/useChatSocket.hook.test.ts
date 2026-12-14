@@ -284,7 +284,7 @@ describe('useChatSocket hook', () => {
         sessionName: 'Test',
         workingDir: '/tmp',
       } as WsServerMessage))
-      expect(callbacks.onSessionCreated).toHaveBeenCalledWith('s1')
+      expect(callbacks.onSessionCreated).toHaveBeenCalledWith('s1', 'claude')
       expect(result.current.messages).toEqual([])
       expect(result.current.isProcessing).toBe(false)
       expect(result.current.tasks).toEqual([])

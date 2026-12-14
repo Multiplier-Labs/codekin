@@ -64,6 +64,7 @@ function renderHook<T>(hookFn: () => T): { result: { current: T }; unmount: () =
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function makeOptions(overrides: Partial<any> = {}) {
   return {
+    agent: 'codex' as const,
     token: 'tok',
     activeSessionId: 'sess-1',
     activeWorkingDir: '/repo',
@@ -411,12 +412,12 @@ describe('useSendMessage', () => {
       const opts = makeOptions()
       const { result } = renderHook(() => useSendMessage(opts))
       await act(async () => { await result.current.handleSend('rename the payroll module') })
-      expect(sink.mock.calls).toEqual([['prompt_sent', { has_attachments: false, queued: false }]])
+      expect(sink.mock.calls).toEqual([['prompt_sent', { agent: 'codex', first_message: false, has_attachments: false, queued: false }]])
 
       sink.mockClear()
       act(() => { result.current.addFiles([new File(['x'], 'salaries.csv')]) })
       await act(async () => { await result.current.handleSend('and read this') })
-      expect(sink.mock.calls).toEqual([['prompt_sent', { has_attachments: true, queued: false }]])
+      expect(sink.mock.calls).toEqual([['prompt_sent', { agent: 'codex', first_message: false, has_attachments: true, queued: false }]])
       expect(JSON.stringify(sink.mock.calls)).not.toMatch(/payroll|salaries|read this/)
     })
 
@@ -431,7 +432,18 @@ describe('useSendMessage', () => {
       const { result } = renderHook(() => useSendMessage(opts))
       await act(async () => { await result.current.handleSend('wait for the other one') })
       expect(opts.sendInput).not.toHaveBeenCalled()
-      expect(sink.mock.calls).toEqual([['prompt_sent', { has_attachments: false, queued: true }]])
+      expect(sink.mock.calls).toEqual([['prompt_sent', { agent: 'codex', first_message: false, has_attachments: false, queued: true }]])
+    })
+
+    it('counts only the text when a queued attachment failed to upload', async () => {
+      const { uploadAndBuildMessage } = await import('../lib/ccApi')
+      vi.mocked(uploadAndBuildMessage).mockRejectedValueOnce(new Error('private'))
+      const opts = makeOptions({ queueEnabled: true, sessions: [{ id: 'sess-2', workingDir: '/repo', isProcessing: true }] })
+      const { result } = renderHook(() => useSendMessage(opts))
+      act(() => { result.current.addFiles([new File(['x'], 'private.csv')]) })
+      await act(async () => { await result.current.handleSend('private text') })
+      expect(opts.addToQueue).toHaveBeenCalledWith('sess-1', 'private text')
+      expect(sink.mock.calls).toEqual([['prompt_sent', { agent: 'codex', first_message: false, has_attachments: false, queued: true }]])
     })
 
     it('reports a skill by where it comes from, never by name, and nothing for a built-in command', async () => {
@@ -444,9 +456,9 @@ describe('useSendMessage', () => {
       await act(async () => { await result.current.handleSend('/clear') })
       expect(sink.mock.calls).toEqual([
         ['skill_used', { source: 'custom' }],
-        ['prompt_sent', { has_attachments: false, queued: false }],
+        ['prompt_sent', { agent: 'codex', first_message: false, has_attachments: false, queued: false }],
         ['skill_used', { source: 'bundled' }],
-        ['prompt_sent', { has_attachments: false, queued: false }],
+        ['prompt_sent', { agent: 'codex', first_message: false, has_attachments: false, queued: false }],
       ])
       expect(JSON.stringify(sink.mock.calls)).not.toMatch(/payroll/i)
     })

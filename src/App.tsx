@@ -300,7 +300,7 @@ function AppMain({ onSwitchMachine, onDisconnectMachine }: AppProps) {
     switchToSharedCheckout,
   } = useChatSocket({
     token: settings.token,
-    onSessionCreated: (sessionId) => {
+    onSessionCreated: (sessionId, agent) => {
       const pending = pendingCreateDraftRef.current
       pendingCreateDraftRef.current = null
       if (pending?.fromId) {
@@ -318,7 +318,7 @@ function AppMain({ onSwitchMachine, onDisconnectMachine }: AppProps) {
       if (created) {
         // The server holds input until the agent (and any worktree) is ready.
         sendInputRef.current(created.firstMessage)
-        track('prompt_sent', { has_attachments: created.hasAttachments === true, queued: false })
+        track('prompt_sent', { agent, first_message: true, has_attachments: created.hasAttachments === true, queued: false })
         rememberPlace(created.place)
         return
       }
@@ -789,6 +789,7 @@ function AppMain({ onSwitchMachine, onDisconnectMachine }: AppProps) {
     removeFile,
     uploadStatus,
   } = useSendMessage({
+    agent: syncProvider ?? 'unknown',
     token: settings.token,
     activeSessionId,
     activeWorkingDir,
