@@ -36,7 +36,7 @@ describe('track() in the local app', () => {
     vi.useFakeTimers()
 
     track('screen_viewed', { route: '/s/:id' })
-    track('prompt_sent', { has_attachments: true, queued: false })
+    track('prompt_sent', { agent: 'codex', first_message: false, has_attachments: true, queued: false })
     track('session_created', { agent: 'claude', worktree: true })
     vi.runAllTimers()
     vi.useRealTimers()

@@ -50,7 +50,7 @@ export const RELAY_FACTS = {
 export const UI_EVENTS = {
   screen_viewed: { route: SCREEN_ROUTES },
   session_created: { agent: AGENTS, worktree: 'boolean' },
-  prompt_sent: { has_attachments: 'boolean', queued: 'boolean' },
+  prompt_sent: { agent: [...AGENTS, 'unknown'], first_message: 'boolean', has_attachments: 'boolean', queued: 'boolean' },
   tool_approval_answered: { decision: ['allow', 'always_allow', 'deny'] },
   model_changed: { agent: AGENTS },
   agent_changed: { agent: AGENTS, carry_context: 'boolean' },

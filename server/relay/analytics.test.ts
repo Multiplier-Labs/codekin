@@ -239,7 +239,7 @@ describe('the event list', () => {
   it('accepts only listed values: no property can hold free text', () => {
     expect(checkUiEvent('canvas_item_opened', { kind: 'chart', title: 'Q3 revenue' })).toEqual({ name: 'canvas_item_opened', properties: { kind: 'chart' } })
     expect(checkUiEvent('canvas_item_opened', { kind: 'Q3 revenue' })).toEqual({ name: 'canvas_item_opened', properties: {} })
-    expect(checkUiEvent('prompt_sent', { has_attachments: 'true', queued: 1 })).toEqual({ name: 'prompt_sent', properties: {} })
+    expect(checkUiEvent('prompt_sent', { agent: 'private label', first_message: 1, has_attachments: 'true', queued: 1 })).toEqual({ name: 'prompt_sent', properties: {} })
     expect(checkUiEvent('toString', {})).toBeNull()
     expect(checkUiEvent(['prompt_sent'], {})).toBeNull()
   })

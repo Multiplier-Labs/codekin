@@ -40,14 +40,14 @@ describe('the hosted analytics sink', () => {
     const post = vi.fn()
     setAnalyticsEnabled(true, post)
     track('screen_viewed', { route: '/s/:id' })
-    track('prompt_sent', { has_attachments: false, queued: false })
+    track('prompt_sent', { agent: 'codex', first_message: false, has_attachments: false, queued: false })
     expect(post).not.toHaveBeenCalled()
 
     vi.advanceTimersByTime(FLUSH_DELAY_MS)
     expect(post).toHaveBeenCalledTimes(1)
     expect(post.mock.calls[0][0]).toEqual([
       { name: 'screen_viewed', properties: { route: '/s/:id' }, ts: expect.any(Number) as number },
-      { name: 'prompt_sent', properties: { has_attachments: false, queued: false }, ts: expect.any(Number) as number },
+      { name: 'prompt_sent', properties: { agent: 'codex', first_message: false, has_attachments: false, queued: false }, ts: expect.any(Number) as number },
     ])
     vi.advanceTimersByTime(FLUSH_DELAY_MS * 2)
     expect(post).toHaveBeenCalledTimes(1)
