@@ -309,6 +309,8 @@ export interface PreviewState {
   proxyPort?: number
   /** Path on the proxy that admits the frame (it carries the preview's key) and redirects to the app. */
   entry?: string
+  /** The proxy's public HTTPS origin (CANVAS_PREVIEW_PUBLIC_URL), for Codekin pages served over HTTPS. */
+  publicOrigin?: string
   /** Codekin started the server (from a launch configuration) and can stop or restart it. */
   managed: boolean
   config?: string

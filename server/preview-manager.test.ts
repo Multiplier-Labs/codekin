@@ -1,11 +1,11 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import http from 'http'
 import net from 'net'
 import type { AddressInfo } from 'net'
 import { tmpdir } from 'os'
 import path from 'path'
-import { devServerEnv, PreviewManager, previewFrameSrc, previewSettings, probePort } from './preview-manager.js'
+import { devServerEnv, parsePreviewPublicUrl, PreviewManager, previewFrameSrc, previewSettings, probePort, publicOriginFor } from './preview-manager.js'
 import type { CanvasItem, CanvasItemSource, PreviewState, PreviewTarget, Session, WsServerMessage } from './types.js'
 
 /**
@@ -55,6 +55,30 @@ describe('previewSettings', () => {
     const off = previewSettings(1000, null, 'h', { CANVAS_PREVIEW_PORTS: 'off' })
     expect(off.ports).toEqual([])
     expect(previewFrameSrc(off)).toBeNull()
+  })
+})
+
+describe('CANVAS_PREVIEW_PUBLIC_URL', () => {
+  it('takes {port} as the first host label or the port, over https only', () => {
+    expect(parsePreviewPublicUrl('https://p{port}.preview.example.com')).toBe('https://p{port}.preview.example.com')
+    expect(parsePreviewPublicUrl('https://box.tailnet.ts.net:{port}/')).toBe('https://box.tailnet.ts.net:{port}')
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      for (const bad of ['http://p{port}.preview.example.com', 'https://preview.example.com', 'https://a.p{port}.example.com', 'https://p{port}.example', 'https://p{port}{port}.preview.example.com', 'https://p{port}.preview.example.com/path']) {
+        expect(parsePreviewPublicUrl(bad)).toBeUndefined()
+      }
+    } finally {
+      warn.mockRestore()
+    }
+  })
+
+  it('gives each proxy port its origin, and frames them', () => {
+    const s = previewSettings(32352, null, '127.0.0.1', { CANVAS_PREVIEW_PORTS: '32362-32363', CANVAS_PREVIEW_PUBLIC_URL: 'https://p{port}.preview.example.com' })
+    expect(publicOriginFor(s, 32362)).toBe('https://p32362.preview.example.com')
+    expect(previewFrameSrc(s)).toBe('http://*:32362 http://*:32363 https://*.preview.example.com')
+    const tailnet = previewSettings(32352, null, '127.0.0.1', { CANVAS_PREVIEW_PORTS: '32362', CANVAS_PREVIEW_PUBLIC_URL: 'https://box.tailnet.ts.net:{port}' })
+    expect(publicOriginFor(tailnet, 32362)).toBe('https://box.tailnet.ts.net:32362')
+    expect(previewFrameSrc(tailnet)).toBe('http://*:32362 https://box.tailnet.ts.net:*')
   })
 })
 
@@ -215,6 +239,13 @@ describe('PreviewManager', () => {
     } finally {
       dev.close()
     }
+  })
+
+  it('names the proxy\'s public address when one is configured', async () => {
+    manager.configure({ ports: proxyPorts, host: '127.0.0.1', denied: new Set([1234, ...proxyPorts]), publicUrl: 'https://p{port}.preview.example.com' })
+    items.set('agent-1', { item: { id: 'agent-1' } as CanvasItem, target: { port: devPort, path: '/' } })
+    expect(await manager.open('s1', 'agent-1')).toBeNull()
+    expect(last()?.publicOrigin).toBe(`https://p${last()?.proxyPort}.preview.example.com`)
   })
 
   it('follows the status without a proxy for a viewer that can\'t frame one', async () => {

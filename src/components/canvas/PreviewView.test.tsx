@@ -69,7 +69,7 @@ describe('PreviewView', () => {
     const preview = api({ itemId: 'p1', status: 'running', targetPort: 5173, managed: true, config: 'web', command: 'npm run dev', proxyPort: 40000, entry: '/__codekin/enter?k=abc&to=%2F' })
     const el = render(preview, JSON.stringify({ port: 5173, path: '/settings', config: 'web' }))
     const frame = el.querySelector('iframe')!
-    expect(frame.getAttribute('src')).toBe('http://localhost:40000/__codekin/enter?k=abc&to=%2Fsettings')
+    expect(frame.getAttribute('src')).toBe(`http://localhost:40000/__codekin/enter?k=abc&to=%2Fsettings&parent=${encodeURIComponent(window.location.origin)}`)
     expect(frame.getAttribute('sandbox')).not.toContain('allow-top-navigation')
     act(() => { (el.querySelector('[aria-label="Stop server"]') as HTMLButtonElement).click() })
     expect(preview.stop).toHaveBeenCalledWith('p1')

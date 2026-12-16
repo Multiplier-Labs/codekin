@@ -15,6 +15,18 @@
  * - lets the page be framed (drops X-Frame-Options and frame-ancestors) and
  *   adds a small script to HTML pages for the element picker, console errors
  *   and the location bar (see previewClientScript).
+ *
+ * Over HTTPS: a proxy port may also be reachable at a public HTTPS address
+ * (CANVAS_PREVIEW_PUBLIC_URL: a tailnet name, a reverse proxy), so a Codekin
+ * page served over HTTPS can frame it. Requests on that address are framed
+ * by another site, so every cookie there is a third-party cookie: Codekin's
+ * are `__Host-` cookies with `SameSite=None; Secure; Partitioned`, and the
+ * app's own are rewritten to that form, the only one browsers keep in a
+ * cross-site frame.
+ *
+ * The entry URL names the Codekin page that frames the preview (`parent`).
+ * The proxy keeps it per browser: only that page may frame the preview
+ * (frame-ancestors) and talk to its script.
  */
 
 import { timingSafeEqual } from 'crypto'
@@ -24,8 +36,14 @@ import { pipeline } from 'stream'
 
 export const PREVIEW_ENTRY_PATH = '/__codekin/enter'
 export const PREVIEW_SCRIPT_PATH = '/__codekin/preview.js'
-/** Every cookie Codekin sets on a preview origin starts with this. */
+/** Every cookie Codekin sets on a preview origin starts with this (after `__Host-` over HTTPS). */
 export const PREVIEW_COOKIE_PREFIX = 'codekin_preview_'
+const SECURE_COOKIE_PREFIX = `__Host-${PREVIEW_COOKIE_PREFIX}`
+
+/** Whether a cookie name is one of Codekin's own: never forwarded to the app, never set by it. */
+export function isPreviewCookie(name: string): boolean {
+  return name.startsWith(PREVIEW_COOKIE_PREFIX) || name.startsWith(SECURE_COOKIE_PREFIX)
+}
 
 /** The largest HTML page the proxy rewrites; larger ones pass through without the script. */
 const MAX_HTML_BYTES = 8 * 1024 * 1024
@@ -46,8 +64,10 @@ export interface PreviewProxyOptions {
    * the origin's storage cleared on entry, so no app reads another's storage.
    */
   holder: string
-  /** Codekin's port(s): the only parent page the injected script answers. */
+  /** Codekin's port(s): the parent pages the injected script answers when the entry named none. */
   hostPorts?: number[]
+  /** The HTTPS origin this proxy is also reached at (CANVAS_PREVIEW_PUBLIC_URL), e.g. https://p32362.preview.example.com. */
+  publicOrigin?: string
 }
 
 function sameKey(a: string, b: string): boolean {
@@ -66,14 +86,70 @@ function cookies(header: string | undefined): Array<[string, string]> {
 
 /** Codekin's own preview cookies never reach the app. */
 function appCookies(header: string | undefined): string | undefined {
-  const kept = cookies(header).filter(([name]) => !name.startsWith(PREVIEW_COOKIE_PREFIX))
+  const kept = cookies(header).filter(([name]) => !isPreviewCookie(name))
   return kept.length ? kept.map(([k, v]) => `${k}=${v}`).join('; ') : undefined
 }
 
-/** Whether a request carries this preview's key. */
+/** The host of a public origin, as a Host header names it (lower case, with any port). */
+function publicHost(publicOrigin: string | undefined): string | null {
+  if (!publicOrigin) return null
+  try { return new URL(publicOrigin).host.toLowerCase() } catch { return null }
+}
+
+/** Whether a request came in on the proxy's public HTTPS address (its reverse proxy passes the Host on). */
+export function onPublicOrigin(req: http.IncomingMessage, publicOrigin: string | undefined): boolean {
+  const host = publicHost(publicOrigin)
+  if (!host) return false
+  const forwarded = req.headers['x-forwarded-host']
+  const seen = (typeof forwarded === 'string' ? forwarded.split(',')[0] : req.headers.host)?.trim().toLowerCase()
+  return seen === host
+}
+
+/** Codekin's cookie names on a preview origin: `__Host-` ones over HTTPS. */
+export function previewCookieNames(cookieName: string, secure: boolean): { key: string; holder: string; parent: string } {
+  const base = secure ? `__Host-${cookieName}` : cookieName
+  return { key: base, holder: `${base}_holder`, parent: `${base}_parent` }
+}
+
+/** Attributes for Codekin's cookies: usable in a cross-site frame over HTTPS, Lax on plain HTTP. */
+function cookieAttributes(secure: boolean): string {
+  return secure ? 'Path=/; Secure; HttpOnly; SameSite=None; Partitioned' : 'Path=/; HttpOnly; SameSite=Lax'
+}
+
+/** Whether a request carries this preview's key (in either cookie: any one of that name, as a sibling may plant another). */
 export function admitted(req: http.IncomingMessage, opts: Pick<PreviewProxyOptions, 'key' | 'cookieName'>): boolean {
-  const value = cookies(req.headers.cookie).find(([name]) => name === opts.cookieName)?.[1]
-  return value !== undefined && sameKey(value, opts.key)
+  const names = new Set([opts.cookieName, `__Host-${opts.cookieName}`])
+  return cookies(req.headers.cookie).some(([name, value]) => names.has(name) && sameKey(value, opts.key))
+}
+
+/** A parent origin as the entry URL names it: an http(s) origin and nothing else, or null. */
+export function parentOrigin(raw: string | null | undefined): string | null {
+  if (!raw || raw.length > 300) return null
+  try {
+    const u = new URL(raw)
+    return (u.protocol === 'https:' || u.protocol === 'http:') && u.origin === raw ? u.origin : null
+  } catch {
+    return null
+  }
+}
+
+/** The parent origin this browser entered from, from its cookie. */
+function parentFromCookie(req: http.IncomingMessage, cookieName: string, secure: boolean): string | null {
+  const name = previewCookieNames(cookieName, secure).parent
+  const value = cookies(req.headers.cookie).find(([n]) => n === name)?.[1]
+  if (!value) return null
+  try { return parentOrigin(decodeURIComponent(value)) } catch { return null }
+}
+
+/**
+ * An app Set-Cookie for a cross-site frame: SameSite=None; Secure;
+ * Partitioned, whatever the app chose (Chrome treats a cookie without
+ * SameSite as Lax, and keeps unpartitioned ones out of frames in Incognito).
+ */
+export function framedCookie(value: string): string {
+  const parts = value.split(';').map(p => p.trim())
+  const kept = parts.slice(1).filter(p => p && !/^(samesite|secure|partitioned)(\s*=|$)/i.test(p))
+  return [parts[0], ...kept, 'Secure', 'SameSite=None', 'Partitioned'].join('; ')
 }
 
 /**
@@ -102,12 +178,14 @@ export function isDocument(req: http.IncomingMessage, html: string): boolean {
 }
 
 /** Request headers as the dev server should see them. */
-export function upstreamHeaders(req: http.IncomingMessage, targetPort: number): http.OutgoingHttpHeaders {
-  const proxyOrigin = req.headers.host ? `http://${req.headers.host}` : null
+export function upstreamHeaders(req: http.IncomingMessage, targetPort: number, publicOrigin?: string): http.OutgoingHttpHeaders {
+  const proxyOrigin = publicOrigin && onPublicOrigin(req, publicOrigin)
+    ? new URL(publicOrigin).origin
+    : req.headers.host ? `http://${req.headers.host}` : null
   const appOrigin = `http://localhost:${targetPort}`
   const out: http.OutgoingHttpHeaders = {}
   for (const [k, v] of Object.entries(req.headers)) {
-    if (v === undefined || HOP_BY_HOP.has(k) || k === 'host' || k === 'cookie') continue
+    if (v === undefined || HOP_BY_HOP.has(k) || k === 'host' || k === 'cookie' || k === 'x-forwarded-host') continue
     out[k] = v
   }
   out.host = `localhost:${targetPort}`
@@ -139,26 +217,35 @@ export function rewriteLocation(location: string, targetPort: number): string {
   }
 }
 
-/** Response headers as the browser should see them. */
-export function downstreamHeaders(headers: http.IncomingHttpHeaders, targetPort: number): http.OutgoingHttpHeaders {
+/**
+ * Response headers as the browser should see them. `secure`: the request
+ * came in on the public HTTPS address (framed cross-site). `parent`: the
+ * Codekin page this browser entered from, the only one allowed to frame it.
+ */
+export function downstreamHeaders(headers: http.IncomingHttpHeaders, targetPort: number, opts: { secure?: boolean; parent?: string | null } = {}): http.OutgoingHttpHeaders {
   const out: http.OutgoingHttpHeaders = {}
+  const csp: string[] = []
   for (const [k, v] of Object.entries(headers)) {
     if (v === undefined || HOP_BY_HOP.has(k) || k === 'x-frame-options') continue
     if (k === 'content-security-policy') {
-      const list = (Array.isArray(v) ? v : [v]).map(withoutFrameAncestors).filter((c): c is string => !!c)
-      if (list.length) (out as Record<string, string[]>)[k] = list
+      csp.push(...(Array.isArray(v) ? v : [v]).map(withoutFrameAncestors).filter((c): c is string => !!c))
       continue
     }
     if (k === 'location' && typeof v === 'string') { out[k] = rewriteLocation(v, targetPort); continue }
     if (k === 'set-cookie' && Array.isArray(v)) {
       // A Domain attribute names the dev server's host, which the browser may not be on.
-      // The app never sets Codekin's own cookies (the key, or the holder marker).
-      const kept = v.filter(c => !c.trimStart().startsWith(PREVIEW_COOKIE_PREFIX)).map(c => c.replace(/;\s*domain=[^;]*/i, ''))
+      // The app never sets Codekin's own cookies (the key, the holder or parent marker).
+      const kept = v
+        .filter(c => !isPreviewCookie(c.trimStart()))
+        .map(c => c.replace(/;\s*domain=[^;]*/i, ''))
+        .map(c => (opts.secure ? framedCookie(c) : c))
       if (kept.length) out[k] = kept
       continue
     }
     out[k] = v
   }
+  if (opts.parent) csp.push(`frame-ancestors ${opts.parent}`)
+  if (csp.length) (out as Record<string, string[]>)['content-security-policy'] = csp
   return out
 }
 
@@ -190,11 +277,12 @@ export function createPreviewProxy(opts: PreviewProxyOptions): http.Server {
 
   const forward = (req: http.IncomingMessage, res: http.ServerResponse, tries: string[]) => {
     const host = tries[0]
+    const secure = onPublicOrigin(req, opts.publicOrigin)
     const upstream = http.request({
-      host, port: opts.targetPort, method: req.method, path: req.url, headers: upstreamHeaders(req, opts.targetPort),
+      host, port: opts.targetPort, method: req.method, path: req.url, headers: upstreamHeaders(req, opts.targetPort, opts.publicOrigin),
     }, (up) => {
       worked(host)
-      const headers = downstreamHeaders(up.headers, opts.targetPort)
+      const headers = downstreamHeaders(up.headers, opts.targetPort, { secure, parent: parentFromCookie(req, opts.cookieName, secure) })
       const type = up.headers['content-type'] ?? ''
       const encoded = up.headers['content-encoding'] && up.headers['content-encoding'] !== 'identity'
       const html = /^text\/html/i.test(type) && !encoded && req.method !== 'HEAD' && up.statusCode !== 204 && up.statusCode !== 304
@@ -256,15 +344,20 @@ export function createPreviewProxy(opts: PreviewProxyOptions): http.Server {
     if (url.pathname === PREVIEW_ENTRY_PATH) {
       const key = url.searchParams.get('k')
       if (!key || !sameKey(key, opts.key)) { plainPage(res, 403, 'Preview', 'This preview link has expired. Open the preview from Codekin again.'); return }
+      const secure = onPublicOrigin(req, opts.publicOrigin)
+      const names = previewCookieNames(opts.cookieName, secure)
+      const attrs = cookieAttributes(secure)
       // Decided per browser: another browser may still hold an earlier app's storage here.
-      const holderCookie = `${opts.cookieName}_holder`
-      const lastHolder = cookies(req.headers.cookie).find(([name]) => name === holderCookie)?.[1]
+      const lastHolder = cookies(req.headers.cookie).find(([name]) => name === names.holder)?.[1]
       const clearSiteData = lastHolder === undefined || !sameKey(lastHolder, opts.holder)
+      const parent = parentOrigin(url.searchParams.get('parent'))
       res.writeHead(302, {
         'Set-Cookie': [
-          `${opts.cookieName}=${opts.key}; Path=/; HttpOnly; SameSite=Lax`,
+          `${names.key}=${opts.key}; ${attrs}`,
           // Outlives the browser session, like the storage it vouches for.
-          `${holderCookie}=${opts.holder}; Path=/; HttpOnly; SameSite=Lax; Max-Age=31536000`,
+          `${names.holder}=${opts.holder}; ${attrs}; Max-Age=31536000`,
+          // The Codekin page that framed it; cleared when the entry names none.
+          parent ? `${names.parent}=${encodeURIComponent(parent)}; ${attrs}` : `${names.parent}=; ${attrs}; Max-Age=0`,
         ],
         Location: safePath(url.searchParams.get('to')),
         'Cache-Control': 'no-store',
@@ -279,8 +372,11 @@ export function createPreviewProxy(opts: PreviewProxyOptions): http.Server {
     // Preview origins are shared over time: a service worker would outlive the app that registered it.
     if (req.headers['service-worker'] === 'script') { plainPage(res, 403, 'Preview', 'Service workers are off in Codekin previews.'); return }
     if (url.pathname === PREVIEW_SCRIPT_PATH) {
+      const secure = onPublicOrigin(req, opts.publicOrigin)
+      const parent = parentFromCookie(req, opts.cookieName, secure)
       res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-cache' })
-      res.end(previewClientScript(opts.hostPorts ?? []))
+      // Over HTTPS the Codekin page is on another origin altogether: only the one named at entry.
+      res.end(previewClientScript(opts.hostPorts ?? [], parent ? [parent] : [], secure))
       return
     }
     forward(req, res, order())
@@ -305,7 +401,7 @@ export function createPreviewProxy(opts: PreviewProxyOptions): http.Server {
   server.on('upgrade', (req: http.IncomingMessage, socket: net.Socket, head: Buffer) => {
     if (!admitted(req, opts)) { socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n'); return }
     track(socket)
-    const headers = upstreamHeaders(req, opts.targetPort)
+    const headers = upstreamHeaders(req, opts.targetPort, opts.publicOrigin)
     delete headers['accept-encoding']
     const lines = [`${req.method ?? 'GET'} ${req.url ?? '/'} HTTP/1.1`]
     for (const [k, v] of Object.entries(headers)) {
@@ -356,12 +452,12 @@ export function createPreviewProxy(opts: PreviewProxyOptions): http.Server {
  *
  * Everything it sends is treated by Codekin as untrusted text from the app.
  */
-export function previewClientScript(hostPorts: number[] = []): string {
-  return `(${previewClient.toString()})(${JSON.stringify(hostPorts)});`
+export function previewClientScript(hostPorts: number[] = [], parents: string[] = [], strict = false): string {
+  return `(${previewClient.toString()})(${JSON.stringify(hostPorts)}, ${JSON.stringify(parents)}, ${JSON.stringify(strict)});`
 }
 
 /* c8 ignore start -- runs in the previewed page, not in Node */
-function previewClient(hostPorts: number[]): void {
+function previewClient(hostPorts: number[], parents: string[], strict: boolean): void {
   const w = window as Window & { __codekinPreview?: boolean }
   if (w.__codekinPreview || window.parent === window) return
   w.__codekinPreview = true
@@ -521,9 +617,15 @@ function previewClient(hostPorts: number[]): void {
       // Only Codekin itself: a top-level page on Codekin's port. Another
       // page that frames this preview gets nothing.
       if (window.parent !== window.top) return
-      const u = new URL(e.origin)
-      const port = Number(u.port || (u.protocol === 'https:' ? 443 : 80))
-      if (hostPorts.length && !hostPorts.includes(port)) return
+      // The page named at entry; without one, a page on Codekin's port (never over HTTPS).
+      if (parents.length) {
+        if (!parents.includes(e.origin)) return
+      } else {
+        if (strict) return
+        const u = new URL(e.origin)
+        const port = Number(u.port || (u.protocol === 'https:' ? 443 : 80))
+        if (hostPorts.length && !hostPorts.includes(port)) return
+      }
       host = e.origin
       for (const m of queue.splice(0)) window.parent.postMessage(m, host)
       sendLocation()
