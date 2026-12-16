@@ -520,7 +520,7 @@ export function handleWsMessage(msg: WsClientMessage, ctx: WsHandlerContext): vo
       if (msg.type === 'preview_configs') void previews.configs(sessionId).then(send)
       else if (msg.type === 'preview_logs') send(previews.logs(sessionId, msg.itemId))
       else if (typeof (msg.type === 'preview_launch' ? msg.name : msg.itemId) !== 'string') done('Missing preview.')
-      else if (msg.type === 'preview_open') void previews.open(sessionId, msg.itemId).then(done)
+      else if (msg.type === 'preview_open') void previews.open(sessionId, msg.itemId, { live: msg.live !== false }).then(done)
       else if (msg.type === 'preview_launch') void previews.launch(sessionId, msg.name, typeof msg.digest === 'string' ? msg.digest : undefined).then(done)
       else if (msg.type === 'preview_stop') void previews.stop(sessionId, msg.itemId).then(done)
       else void previews.restart(sessionId, msg.itemId).then(done)

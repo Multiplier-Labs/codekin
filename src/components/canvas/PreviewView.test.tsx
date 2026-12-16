@@ -42,7 +42,7 @@ describe('PreviewView', () => {
   it('opens the preview on mount', () => {
     const preview = api()
     render(preview)
-    expect(preview.open).toHaveBeenCalledWith('p1')
+    expect(preview.open).toHaveBeenCalledWith('p1', true)
   })
 
   it('shows the status, not a frame, while the server is not running, and offers to start its configuration', () => {

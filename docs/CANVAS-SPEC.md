@@ -275,7 +275,7 @@ A `preview` item shows a dev server running on the machine Codekin runs on.
 **Where it works.** Previews work wherever the browser reaches Codekin's machine directly: localhost, the desktop app, or a LAN or tailnet address on which the proxy ports are reachable.
 
 - **Not over https.** A Codekin page served over https can't frame the http proxy. Canvas offers **Open in a new tab** instead.
-- **Not through the relay.** The hosted web app and relay sessions can't reach the proxy ports. Canvas says so and offers a snapshot instead (below), and the agent still sees the item.
+- **Not through the relay.** The hosted web app and relay sessions can't reach the proxy ports. Canvas says so and offers a snapshot instead (below), and the agent still sees the item. The hosted web app asks only for the preview's status, so Codekin starts no proxy for it, and the connector removes the proxy's port and key from preview state before it crosses the relay. The agent is told that picking elements works only where the user's browser reaches the machine.
 - **Tunnels.** If you reach Codekin through an SSH tunnel, forward the preview ports too.
 
 ### Snapshots

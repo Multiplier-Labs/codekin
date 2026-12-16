@@ -132,6 +132,8 @@ interface Entry {
   logTimer?: ReturnType<typeof setTimeout>
   probeTimer?: ReturnType<typeof setTimeout>
   lastUsed: number
+  /** A viewer that can't frame the proxy follows its status: keep probing without a proxy. */
+  watched?: boolean
 }
 
 export interface PreviewManagerDeps {
@@ -275,12 +277,17 @@ export class PreviewManager {
     return { type: 'preview_configs', sessionId, file: r.file, configs: r.configs.map(publicConfig), ...(r.error ? { error: r.error } : {}) }
   }
 
-  /** Get a preview ready to show: its proxy, and whether its server answers. Returns an error message, or null. */
-  open(sessionId: string, itemId: string): Promise<string | null> {
-    return this.serial(sessionId, () => this.openNow(sessionId, itemId))
+  /**
+   * Get a preview ready to show: its proxy, and whether its server answers.
+   * With `live: false` (a viewer that can't frame the proxy, such as the
+   * hosted web app) no proxy is started; the status is kept current instead.
+   * Returns an error message, or null.
+   */
+  open(sessionId: string, itemId: string, opts: { live?: boolean } = {}): Promise<string | null> {
+    return this.serial(sessionId, () => this.openNow(sessionId, itemId, opts.live !== false))
   }
 
-  private async openNow(sessionId: string, itemId: string): Promise<string | null> {
+  private async openNow(sessionId: string, itemId: string, live: boolean): Promise<string | null> {
     try {
       const target = await this.deps.target(sessionId, itemId)
       if (!target) return 'That item is not a preview.'
@@ -291,7 +298,8 @@ export class PreviewManager {
       if (!entry.proc) this.retarget(entry, target.port)
       entry.path = target.path
       entry.lastUsed = Date.now()
-      await this.ensureProxy(entry)
+      if (live) await this.ensureProxy(entry)
+      else entry.watched = true
       if (!entry.proc) await this.refresh(entry)
       this.schedule(entry)
       this.emit(entry)
@@ -518,7 +526,7 @@ export class PreviewManager {
     entry.proxy.server.closeAllConnections?.()
     entry.proxy.server.close()
     entry.proxy = undefined
-    if (!entry.proc && entry.probeTimer) { clearTimeout(entry.probeTimer); entry.probeTimer = undefined }
+    if (!entry.proc && !entry.watched && entry.probeTimer) { clearTimeout(entry.probeTimer); entry.probeTimer = undefined }
   }
 
   private teardown(entry: Entry): void {
@@ -549,7 +557,7 @@ export class PreviewManager {
 
   private schedule(entry: Entry): void {
     if (entry.probeTimer) clearTimeout(entry.probeTimer)
-    if (!entry.proxy && !entry.proc) { entry.probeTimer = undefined; return }
+    if (!entry.proxy && !entry.proc && !entry.watched) { entry.probeTimer = undefined; return }
     const delay = entry.proc && entry.status === 'starting' ? STARTING_PROBE_MS : PROBE_MS
     entry.probeTimer = setTimeout(() => {
       if (this.entries.get(key(entry.sessionId, entry.itemId)) !== entry) return
