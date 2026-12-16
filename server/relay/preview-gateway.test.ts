@@ -19,7 +19,7 @@ import { ConnectorHub } from './connector-hub.js'
 import { RelayConnector } from './connector.js'
 import { PreviewTunnelHub } from './preview-tunnel-hub.js'
 import { PREVIEW_TUNNEL_PATH } from './preview-tunnel.js'
-import { GATEWAY_COOKIE, GATEWAY_ENTRY_PATH, PreviewGateway, TICKET_TTL_MS } from './preview-gateway.js'
+import { appCookie, GATEWAY_COOKIE, GATEWAY_ENTRY_PATH, PreviewGateway, TICKET_TTL_MS } from './preview-gateway.js'
 import { createPreviewGatewayRouter } from './preview-gateway-routes.js'
 import type { RelayConfig } from './relay-config.js'
 import type { SessionUser } from './relay-auth-routes.js'
@@ -266,7 +266,10 @@ describe('preview gateway', () => {
     expect(forwarded.headers['x-forwarded-for']).toBeUndefined()
     expect(forwarded.headers['x-real-ip']).toBeUndefined()
 
-    expect(res.headers['set-cookie']).toEqual(['sid=1; Path=/; HttpOnly', 'theme=dark'])
+    expect(res.headers['set-cookie']).toEqual([
+      'sid=1; Path=/; HttpOnly; Secure; SameSite=None; Partitioned',
+      'theme=dark; Secure; SameSite=None; Partitioned',
+    ])
     expect(res.headers['x-frame-options']).toBeUndefined()
     expect(res.headers['content-security-policy']).toBe(`default-src 'self', frame-ancestors ${APP}`)
     expect(res.headers['x-robots-tag']).toBe('noindex')
@@ -312,6 +315,12 @@ describe('preview gateway', () => {
     const own = new WebSocket(`ws://127.0.0.1:${previewPort}/hmr`, { headers: { host: HOST, cookie }, origin: `https://${HOST}` })
     await new Promise<void>((resolve, reject) => { own.once('open', () => { resolve() }); own.once('error', reject) })
     own.close()
+  })
+
+  it('makes app cookies usable in a cross-site frame, whatever SameSite the app chose', () => {
+    expect(appCookie('a=1; SameSite=Lax; Secure; Path=/x')).toBe('a=1; Path=/x; Secure; SameSite=None; Partitioned')
+    expect(appCookie('__Host-app=1; Secure; Path=/; Partitioned')).toBe('__Host-app=1; Path=/; Secure; SameSite=None; Partitioned')
+    expect(appCookie(`${GATEWAY_COOKIE}=x`)).toBeNull()
   })
 
   it('serves robots.txt and nothing else without a token', async () => {

@@ -19,8 +19,12 @@
  * seeing no session content, confirmed per project on the machine.
  *
  * Responses get `frame-ancestors <web app>`, so only Codekin can frame a
- * preview, and `Domain=` is removed from the app's cookies, so one preview's
- * server can't set cookies for its siblings on the preview domain.
+ * preview. The app's cookies lose `Domain=`, so one preview's server can't
+ * set cookies for its siblings on the preview domain, and become
+ * `SameSite=None; Secure; Partitioned`: inside the Canvas frame they are
+ * third-party cookies, and browsers keep them only in that form (Chrome
+ * treats cookies without SameSite as Lax, and blocks unpartitioned ones in
+ * Incognito; Firefox partitions them anyway).
  *
  * The gateway cookie has to be `SameSite=None` to work inside the Canvas
  * frame, so other sites could otherwise make the owner's browser send
@@ -384,11 +388,16 @@ function forwardHeaders(req: IncomingMessage, upgrade = false): http.OutgoingHtt
   return out
 }
 
-/** An app Set-Cookie as the browser gets it: host-only, and never one of the relay's own. */
-function appCookie(value: string): string | null {
-  const parts = value.split(';')
-  if (parts[0].trim().startsWith(OWN_COOKIE_PREFIX)) return null
-  return parts.filter((p, i) => i === 0 || !/^\s*domain\s*=/i.test(p)).join(';')
+/**
+ * An app Set-Cookie as the browser gets it: host-only, usable in a
+ * cross-site frame (SameSite=None; Secure; Partitioned), and never one of
+ * the relay's own.
+ */
+export function appCookie(value: string): string | null {
+  const parts = value.split(';').map(p => p.trim())
+  if (parts[0].startsWith(OWN_COOKIE_PREFIX)) return null
+  const kept = parts.slice(1).filter(p => p && !/^(domain|samesite|secure|partitioned)(\s*=|$)/i.test(p))
+  return [parts[0], ...kept, 'Secure', 'SameSite=None', 'Partitioned'].join('; ')
 }
 
 /** A CSP without frame-ancestors; null when nothing else is left. */
