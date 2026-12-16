@@ -323,11 +323,15 @@ fn build_location_window(
         NEXT_LABEL.fetch_add(1, Ordering::SeqCst)
     );
     let origin = location.url.clone();
-    // The relay's Canvas sandbox: the saved one now, the relay's current
-    // answer once it arrives (before anyone opens a chart, in practice).
-    let sandbox = Arc::new(Mutex::new(location.canvas_sandbox.clone()));
-    refresh_sandbox(app, location, Arc::clone(&sandbox));
-    let nav_sandbox = Arc::clone(&sandbox);
+    // The relay's Canvas sandbox and preview domain: the saved ones now, the
+    // relay's current answer once it arrives (before anyone opens a chart or
+    // a live preview, in practice).
+    let frames = Arc::new(Mutex::new(FrameOrigins {
+        sandbox: location.canvas_sandbox.clone(),
+        preview_domain: location.preview_domain.clone(),
+    }));
+    refresh_sandbox(app, location, Arc::clone(&frames));
+    let nav_frames = Arc::clone(&frames);
     let nav_app = app.clone();
     let new_window_app = app.clone();
     let mut builder = webview_builder(app, &label, location)?
@@ -343,8 +347,10 @@ fn build_location_window(
                 let _ = nav_app.run_on_main_thread(move || handle_page_request(&app, &url));
                 return false;
             }
-            let sandbox = nav_sandbox.lock().unwrap().clone();
-            if locations::location_navigation_allowed(url, &origin, sandbox.as_deref()) {
+            let frames = nav_frames.lock().unwrap().clone();
+            if locations::location_navigation_allowed(url, &origin, frames.sandbox.as_deref())
+                || locations::preview_frame_allowed(url, frames.preview_domain.as_deref())
+            {
                 return true;
             }
             open_external(&nav_app, url);
@@ -368,10 +374,18 @@ fn build_location_window(
     Ok(w)
 }
 
-/// Ask the relay where its Canvas sandbox is now, for the open window and
-/// the saved location (so the next launch has it before the page loads).
-/// An unreachable relay changes nothing.
-fn refresh_sandbox(app: &AppHandle, location: &Location, sandbox: Arc<Mutex<Option<String>>>) {
+/// The other origins a location window may load as frames: the relay's
+/// Canvas sandbox and its live preview domain.
+#[derive(Clone)]
+struct FrameOrigins {
+    sandbox: Option<String>,
+    preview_domain: Option<String>,
+}
+
+/// Ask the relay where its Canvas sandbox and preview domain are now, for
+/// the open window and the saved location (so the next launch has them
+/// before the page loads). An unreachable relay changes nothing.
+fn refresh_sandbox(app: &AppHandle, location: &Location, frames: Arc<Mutex<FrameOrigins>>) {
     let app = app.clone();
     let id = location.id.clone();
     let origin = location.url.clone();
@@ -379,12 +393,18 @@ fn refresh_sandbox(app: &AppHandle, location: &Location, sandbox: Arc<Mutex<Opti
         let Ok(info) = crate::http::relay_info(&origin, Duration::from_secs(10)) else {
             return;
         };
-        *sandbox.lock().unwrap() = info.canvas_sandbox.clone();
+        *frames.lock().unwrap() = FrameOrigins {
+            sandbox: info.canvas_sandbox.clone(),
+            preview_domain: info.preview_domain.clone(),
+        };
         let bg = app.state::<BackgroundState>();
         let mut prefs = bg.prefs.lock().unwrap();
         if let Some(saved) = prefs.locations.iter_mut().find(|l| l.id == id) {
-            if saved.canvas_sandbox != info.canvas_sandbox {
+            if saved.canvas_sandbox != info.canvas_sandbox
+                || saved.preview_domain != info.preview_domain
+            {
                 saved.canvas_sandbox = info.canvas_sandbox;
+                saved.preview_domain = info.preview_domain;
                 let _ = prefs.save(&bg.prefs_file);
             }
         }
@@ -693,6 +713,7 @@ pub(crate) async fn save_new_location(
         name,
         url: origin,
         canvas_sandbox: info.canvas_sandbox,
+        preview_domain: info.preview_domain,
     };
     {
         let bg = app.state::<BackgroundState>();

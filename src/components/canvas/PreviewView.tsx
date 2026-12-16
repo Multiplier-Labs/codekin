@@ -16,8 +16,9 @@
  * live: once per project they agree that the relay may carry the page
  * (PreviewLiveConsent), the machine opens a listener for it, and the frame
  * loads `https://<name>.<preview domain>` through a one-time relay ticket.
- * The desktop app's windows don't frame that domain, so there it opens in
- * the default browser.
+ * Desktop builds whose windows frame that domain say so with
+ * DESKTOP_PREVIEW_FRAMES_TOKEN; older ones get the page in the default
+ * browser instead.
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -48,8 +49,11 @@ interface Props {
 }
 
 const HOSTED = import.meta.env.VITE_APP_MODE === 'hosted'
-/** The desktop app's windows refuse frames from the preview domain: live previews open in the browser there. */
 const DESKTOP = isDesktopWebView()
+/** Desktop builds whose windows frame live previews from the relay's preview domain add this to their user agent. */
+export const DESKTOP_PREVIEW_FRAMES_TOKEN = 'CodekinPreviewFrames/'
+/** Older desktop builds refuse those frames: live previews open in the default browser there. */
+const BROWSER_ONLY = DESKTOP && !(typeof navigator !== 'undefined' && navigator.userAgent.includes(DESKTOP_PREVIEW_FRAMES_TOKEN))
 const VIEWPORTS = { full: null, tablet: 820, phone: 390 } as const
 type Viewport = keyof typeof VIEWPORTS
 const MAX_CONSOLE = 200
@@ -122,7 +126,7 @@ export function PreviewView({ item, content, preview, onAttach, isMobile }: Prop
   const mixed = secure && !state?.publicOrigin
   const running = state?.status === 'running'
   const showFrame = HOSTED
-    ? live && running && !!gatewaySrc && !DESKTOP
+    ? live && running && !!gatewaySrc && !BROWSER_ONLY
     : !mixed && running && !!origin && !!state?.entry
 
   /** Path the frame was last sent to (by us); `current` is where the app says it is now. */
@@ -150,7 +154,7 @@ export function PreviewView({ item, content, preview, onAttach, isMobile }: Prop
   // Through the relay each frame load takes a fresh one-time ticket.
   useEffect(() => {
     setGatewaySrc(null) // eslint-disable-line react-hooks/set-state-in-effect -- a ticket opens one frame load
-    if (!HOSTED || DESKTOP || !live || !gatewayName || !running || !machineId) return
+    if (!HOSTED || BROWSER_ONLY || !live || !gatewayName || !running || !machineId) return
     let cancelled = false
     previewTicket(machineId, gatewayName, loadPath).then(
       (url) => { if (!cancelled) { setGatewaySrc(url); setLiveError(null) } },
@@ -240,8 +244,14 @@ export function PreviewView({ item, content, preview, onAttach, isMobile }: Prop
       const tab = DESKTOP ? null : window.open('', '_blank')
       if (tab) tab.opener = null
       previewTicket(machineId, gatewayName, current?.path ?? loadPath).then(
-        // The desktop app opens another site's address in the default browser.
-        (url) => { if (tab) tab.location.href = url; else window.location.assign(url) },
+        // The desktop app opens this in the default browser: `external=1` tells
+        // its window this one isn't a frame (the relay ignores it).
+        (url) => {
+          if (tab) { tab.location.href = url; return }
+          const external = new URL(url)
+          external.searchParams.set('external', '1')
+          window.location.assign(external.toString())
+        },
         (err: unknown) => { tab?.close(); setLiveError(err instanceof Error ? err.message : 'The relay would not open this preview.') },
       )
       return
@@ -252,7 +262,7 @@ export function PreviewView({ item, content, preview, onAttach, isMobile }: Prop
 
   const startLive = () => {
     setLiveError(null)
-    if (DESKTOP) openWhenNamed.current = true
+    if (BROWSER_ONLY) openWhenNamed.current = true
     if (state?.gatewayConsent) setLive(true)
     else setAsking(true)
   }
@@ -276,7 +286,7 @@ export function PreviewView({ item, content, preview, onAttach, isMobile }: Prop
 
   // Desktop app: the live page opens in the default browser once the machine has named it.
   useEffect(() => {
-    if (!DESKTOP || !live || !gatewayName || !openWhenNamed.current) return
+    if (!BROWSER_ONLY || !live || !gatewayName || !openWhenNamed.current) return
     openWhenNamed.current = false
     openInTab()
   })
@@ -399,7 +409,7 @@ export function PreviewView({ item, content, preview, onAttach, isMobile }: Prop
         <div className="flex shrink-0 items-start gap-2 border-b border-edge bg-surface px-3 py-1.5 text-meta text-ink-muted" role="note">
           <IconBroadcast size={15} className="mt-0.5 shrink-0 text-warning-5" aria-hidden />
           <span className="min-w-0 flex-1">
-            Live through the relay: whoever runs it can see this app&apos;s traffic.{DESKTOP ? ' It opens in your browser.' : ''}
+            Live through the relay: whoever runs it can see this app&apos;s traffic.{BROWSER_ONLY ? ' It opens in your browser.' : ''}
           </span>
           <button type="button" onClick={turnOffForProject} className="shrink-0 text-meta text-ink underline hover:text-ink-muted">Turn off for this project</button>
         </div>
@@ -438,8 +448,8 @@ export function PreviewView({ item, content, preview, onAttach, isMobile }: Prop
             onSnapshot={canSnapshot ? takeSnapshot : undefined}
             snapshotBusy={snap.busy}
             onShowLive={liveAvailable && running && !live ? startLive : undefined}
-            liveOpening={HOSTED && live && running && !DESKTOP}
-            onOpenLiveTab={HOSTED && live && DESKTOP && !!gatewayName ? openInTab : undefined}
+            liveOpening={HOSTED && live && running && !BROWSER_ONLY}
+            onOpenLiveTab={HOSTED && live && BROWSER_ONLY && !!gatewayName ? openInTab : undefined}
           />
         )}
         {asking && previewDomain && (

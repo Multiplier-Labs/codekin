@@ -237,6 +237,7 @@ mod tests {
             Ok(RelayInfo {
                 name: "Dev relay".into(),
                 canvas_sandbox: Some("https://sandbox.example.net".into()),
+                preview_domain: None,
             })
         );
         let port = serve(Box::leak(
