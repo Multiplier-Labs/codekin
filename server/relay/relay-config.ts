@@ -53,6 +53,15 @@ export interface RelayConfig {
    */
   canvasSandboxOrigin?: string
   /**
+   * The domain live Canvas previews are served under (RELAY_PREVIEW_DOMAIN),
+   * e.g. `preview.example.net`: each preview gets `<name>.<domain>`. It needs
+   * a wildcard DNS record and certificate, and a reverse-proxy rule to
+   * previewPort. Unset, previews through the relay are off.
+   */
+  previewDomain?: string
+  /** Loopback port of the preview listener (RELAY_PREVIEW_PORT); defaults to port + 1. */
+  previewPort: number
+  /**
    * Sentry-API DSN for the relay's own errors (RELAY_ERROR_DSN). Unset, the
    * relay reports nothing anywhere.
    */
@@ -123,6 +132,30 @@ export function parseCanvasSandboxOrigin(raw: string): string | undefined {
   return undefined
 }
 
+/**
+ * RELAY_PREVIEW_DOMAIN as a bare lower-case hostname of at least two labels.
+ * It must not be the web app's host or a parent of it: previews run code
+ * from developers' machines and must never share the app's cookies. Prefer
+ * a different registrable domain altogether, as for the Canvas sandbox.
+ */
+export function parsePreviewDomain(raw: string, publicUrl: string): string | undefined {
+  const value = raw.trim().toLowerCase().replace(/\.$/, '')
+  if (!value) return undefined
+  const label = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/
+  const labels = value.split('.')
+  if (labels.length < 2 || !labels.every(l => label.test(l))) {
+    console.warn('[relay-config] Ignoring RELAY_PREVIEW_DOMAIN: must be a hostname such as preview.example.net')
+    return undefined
+  }
+  let appHost = ''
+  try { appHost = new URL(publicUrl).hostname.toLowerCase() } catch { /* checked elsewhere */ }
+  if (appHost === value || appHost.endsWith(`.${value}`)) {
+    console.warn('[relay-config] Ignoring RELAY_PREVIEW_DOMAIN: it must not be the web app\'s host or a parent of it')
+    return undefined
+  }
+  return value
+}
+
 /** RELAY_ANALYTICS_URL as a base URL with no trailing slash, credentials, query or fragment. */
 export function parseAnalyticsUrl(raw: string): string | undefined {
   const value = raw.trim()
@@ -189,6 +222,8 @@ export function loadRelayConfig(opts: { envFile?: string; requireSecrets?: boole
     mfaEncryptionKey: parseMfaEncryptionKey(get('MFA_ENCRYPTION_KEY')),
     name: get('RELAY_NAME').trim().slice(0, 64) || undefined,
     canvasSandboxOrigin: parseCanvasSandboxOrigin(get('RELAY_CANVAS_SANDBOX_ORIGIN')),
+    previewDomain: undefined,
+    previewPort: 0,
     errorDsn: get('RELAY_ERROR_DSN').trim() || undefined,
     browserErrorDsn: get('RELAY_BROWSER_ERROR_DSN').trim() || undefined,
     errorEnvironment: get('RELAY_ERROR_ENVIRONMENT').trim() || (isProduction ? 'production' : 'development'),
@@ -198,6 +233,9 @@ export function loadRelayConfig(opts: { envFile?: string; requireSecrets?: boole
     abusePolicyFile: get('RELAY_ABUSE_POLICY_FILE').trim() || undefined,
     staging: get('RELAY_STAGING').trim() === '1',
   }
+
+  config.previewDomain = parsePreviewDomain(get('RELAY_PREVIEW_DOMAIN'), config.publicUrl)
+  config.previewPort = parseInt(get('RELAY_PREVIEW_PORT') || String(config.port + 1), 10)
 
   if (requireSecrets) {
     const missing: string[] = []
