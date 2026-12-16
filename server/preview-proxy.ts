@@ -68,6 +68,16 @@ export interface PreviewProxyOptions {
   hostPorts?: number[]
   /** The HTTPS origin this proxy is also reached at (CANVAS_PREVIEW_PUBLIC_URL), e.g. https://p32362.preview.example.com. */
   publicOrigin?: string
+  /**
+   * Gateway mode: a listener only the connector reaches, carrying a preview
+   * through the relay (publicOrigin is then `https://<name>.<preview domain>`).
+   * The relay has already checked that the browser is the machine's owner,
+   * so there is no entry key; the page framing it is this origin, named in
+   * the owner's signed request.
+   */
+  gatewayParent?: string
+  /** Called for every request and upgrade (idle tracking). */
+  onActivity?: () => void
 }
 
 function sameKey(a: string, b: string): boolean {
@@ -277,12 +287,12 @@ export function createPreviewProxy(opts: PreviewProxyOptions): http.Server {
 
   const forward = (req: http.IncomingMessage, res: http.ServerResponse, tries: string[]) => {
     const host = tries[0]
-    const secure = onPublicOrigin(req, opts.publicOrigin)
+    const secure = isSecure(req)
     const upstream = http.request({
       host, port: opts.targetPort, method: req.method, path: req.url, headers: upstreamHeaders(req, opts.targetPort, opts.publicOrigin),
     }, (up) => {
       worked(host)
-      const headers = downstreamHeaders(up.headers, opts.targetPort, { secure, parent: parentFromCookie(req, opts.cookieName, secure) })
+      const headers = downstreamHeaders(up.headers, opts.targetPort, { secure, parent: parentOf(req, secure) })
       const type = up.headers['content-type'] ?? ''
       const encoded = up.headers['content-encoding'] && up.headers['content-encoding'] !== 'identity'
       const html = /^text\/html/i.test(type) && !encoded && req.method !== 'HEAD' && up.statusCode !== 204 && up.statusCode !== 304
@@ -330,7 +340,13 @@ export function createPreviewProxy(opts: PreviewProxyOptions): http.Server {
     req.pipe(upstream)
   }
 
+  const gateway = opts.gatewayParent !== undefined
+  const isSecure = (req: http.IncomingMessage) => gateway || onPublicOrigin(req, opts.publicOrigin)
+  const parentOf = (req: http.IncomingMessage, secure: boolean) => opts.gatewayParent ?? parentFromCookie(req, opts.cookieName, secure)
+  const isAdmitted = (req: http.IncomingMessage) => gateway || admitted(req, opts)
+
   const server = http.createServer((req, res) => {
+    opts.onActivity?.()
     try {
       handle(req, res)
     } catch (err) {
@@ -341,6 +357,8 @@ export function createPreviewProxy(opts: PreviewProxyOptions): http.Server {
 
   const handle = (req: http.IncomingMessage, res: http.ServerResponse) => {
     const url = new URL(req.url ?? '/', 'http://proxy')
+    // Through the relay, the relay's own entry admitted the browser.
+    if (gateway && url.pathname === PREVIEW_ENTRY_PATH) { plainPage(res, 404, 'Preview', 'Open this preview from the Canvas in Codekin.'); return }
     if (url.pathname === PREVIEW_ENTRY_PATH) {
       const key = url.searchParams.get('k')
       if (!key || !sameKey(key, opts.key)) { plainPage(res, 403, 'Preview', 'This preview link has expired. Open the preview from Codekin again.'); return }
@@ -368,12 +386,12 @@ export function createPreviewProxy(opts: PreviewProxyOptions): http.Server {
       res.end()
       return
     }
-    if (!admitted(req, opts)) { plainPage(res, 403, 'Preview', 'Open this preview from the Canvas in Codekin.'); return }
+    if (!isAdmitted(req)) { plainPage(res, 403, 'Preview', 'Open this preview from the Canvas in Codekin.'); return }
     // Preview origins are shared over time: a service worker would outlive the app that registered it.
     if (req.headers['service-worker'] === 'script') { plainPage(res, 403, 'Preview', 'Service workers are off in Codekin previews.'); return }
     if (url.pathname === PREVIEW_SCRIPT_PATH) {
-      const secure = onPublicOrigin(req, opts.publicOrigin)
-      const parent = parentFromCookie(req, opts.cookieName, secure)
+      const secure = isSecure(req)
+      const parent = parentOf(req, secure)
       res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-cache' })
       // Over HTTPS the Codekin page is on another origin altogether: only the one named at entry.
       res.end(previewClientScript(opts.hostPorts ?? [], parent ? [parent] : [], secure))
@@ -399,7 +417,8 @@ export function createPreviewProxy(opts: PreviewProxyOptions): http.Server {
 
   // WebSockets (hot reload): the same admission and header rewriting, then raw bytes both ways.
   server.on('upgrade', (req: http.IncomingMessage, socket: net.Socket, head: Buffer) => {
-    if (!admitted(req, opts)) { socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n'); return }
+    opts.onActivity?.()
+    if (!isAdmitted(req)) { socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n'); return }
     track(socket)
     const headers = upstreamHeaders(req, opts.targetPort, opts.publicOrigin)
     delete headers['accept-encoding']

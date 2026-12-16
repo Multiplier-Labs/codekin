@@ -221,7 +221,7 @@ your relay:
 |---|---|
 | Documents, tables, diagrams, images | Nothing extra. They render in the web app itself, through its sanitizers |
 | Charts, HTML pages, MCP Apps | The sandbox page above. They run code an agent or tool wrote, so they render only on its separate origin, where they can reach nothing: not the web app's credentials, not the network. Without a sandbox, the web app shows charts and HTML as source, and MCP Apps as their text result |
-| Live previews of dev servers | Not available. The dev server and Codekin's preview proxy are on the developer's computer, which the browser can't reach through the relay. Canvas offers a **snapshot** instead |
+| Live previews of dev servers | Optional: a preview domain on the relay ([Live previews](#live-previews-through-the-relay) below). Without one, Canvas offers a **snapshot** instead |
 | Preview snapshots | Chrome, Chromium or Edge on each **developer computer** (not the relay server). See below |
 
 **Snapshots.** A snapshot loads the preview's page in a headless browser on the developer's
@@ -233,8 +233,54 @@ AppArmor profile), snapshots fail with that explanation. Set `CANVAS_SNAPSHOT_NO
 that computer to take them without the sandbox; the page can then load only from that computer,
 and each snapshot says so.
 
-None of this changes the relay or the connector: they carry Canvas items like any other session
-traffic. Only the session's owner can open previews or see snapshots; people a session is shared with can't.
+Apart from live previews, none of this changes the relay or the connector: they carry Canvas
+items like any other session traffic. Only the session's owner can open previews or see
+snapshots; people a session is shared with can't.
+
+### Live previews through the relay
+
+A dev server on a developer's computer can be shown live in the hosted web app's Canvas. The page
+runs in the viewer's own browser, from an address of its own: `https://<name>.<preview domain>`.
+The relay carries its traffic to the computer over a second connection the connector opens only
+while previews are in use, so nothing on the computer is exposed to the internet. Off unless you
+set it up:
+
+1. **A preview domain.** Use a different registrable domain from the web app's, as for the Canvas
+   sandbox: previews run code from developers' computers. Point a wildcard DNS record,
+   `*.preview.example.net`, at the relay server, and get a wildcard certificate for it (Let's
+   Encrypt issues those through the DNS-01 challenge only).
+2. **nginx.** Install `nginx/preview.example`, which passes those hosts to the relay's preview
+   listener, and add `https://*.preview.example.net` to `frame-src` in the web app's security
+   headers snippet.
+3. **The relay.** Set `RELAY_PREVIEW_DOMAIN=preview.example.net` and, if port 32361 is taken,
+   `RELAY_PREVIEW_PORT`. `GET /api/relay/info` then advertises the domain, and Canvas offers
+   **Show live** next to **Take a snapshot**.
+
+How it is protected:
+
+- Only the computer's owner can open its previews. Grantees and other users can't. The web app asks
+  the relay for a one-time ticket that lasts 60 seconds. The ticket becomes a cookie for that
+  preview's address alone. Signing out of the relay, or losing ownership of the computer, ends access.
+- Each project is shown live only after the owner agrees in Canvas. The dialog says what the relay can
+  do: **while a preview is open, whoever runs the relay can see that app's traffic and send its
+  dev server requests.** This is a deliberate exception to the relay seeing no session content,
+  so tell your users to preview with test data. **Turn off for this project** withdraws the
+  agreement. `CANVAS_PREVIEW_GATEWAY=off` on a computer turns the feature off there.
+- Only the web app may frame a preview. Other sites, and other previews on the same domain, can
+  open a preview's address but can't send it requests with the owner's cookie.
+- An app's cookies lose any `Domain=` attribute, so one preview's server can't set cookies for
+  another's. On a relay with more than one user, consider adding the preview domain to the
+  [Public Suffix List](https://publicsuffix.org/), which also keeps cookies that page scripts set
+  apart.
+- A preview's listener on the computer closes when the preview is closed, its server is retargeted,
+  or it has had no requests for 30 minutes. The relay can't choose a port: the computer serves only
+  previews it opened.
+- Preview traffic counts toward the workspace's relayed bytes, like other traffic.
+
+Browsers keep a framed preview's cookies only as `SameSite=None; Secure; Partitioned`, so Codekin
+sets its own that way and rewrites the app's to match. Safari versions without partitioned
+cookies keep them out of frames altogether. Canvas then suggests **Open in a new tab**, which
+works everywhere. The desktop app opens live previews in the default browser.
 
 ## 6. First sign-in and inviting people
 

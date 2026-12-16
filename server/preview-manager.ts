@@ -23,7 +23,8 @@ import type { CanvasPublishInput } from './canvas-sessions.js'
 import { CanvasError } from './canvas-store.js'
 import { buildHarnessEnv } from './harness-env.js'
 import { launchDigest, publicConfig, readLaunchConfigs, type ResolvedLaunchConfig } from './preview-config.js'
-import { createPreviewProxy, PREVIEW_COOKIE_PREFIX, PREVIEW_ENTRY_PATH } from './preview-proxy.js'
+import { createPreviewProxy, parentOrigin, PREVIEW_COOKIE_PREFIX, PREVIEW_ENTRY_PATH } from './preview-proxy.js'
+import { PreviewGatewayStore, projectKey } from './preview-gateway-store.js'
 import { findSnapshotBrowser, SnapshotError, takeSnapshot } from './preview-snapshot.js'
 import type { CanvasItem, CanvasItemSource, PreviewState, PreviewStatus, PreviewTarget, Session, SnapshotMeta, SnapshotViewport, WsServerMessage } from './types.js'
 
@@ -182,6 +183,10 @@ interface Entry {
   lastUsed: number
   /** A viewer that can't frame the proxy follows its status: keep probing without a proxy. */
   watched?: boolean
+  /** The listener carrying this preview through the relay (gateway mode), while one is open. */
+  gateway?: { server: http.Server; port: number; name: string; origin: string; activity: { at: number }; idleTimer: ReturnType<typeof setInterval> }
+  /** Why the last request to show it through the relay was refused. */
+  gatewayUnavailable?: string
 }
 
 export interface PreviewManagerDeps {
@@ -196,6 +201,32 @@ export interface PreviewManagerDeps {
   /** Finding and running the snapshot browser (replaced in tests). */
   snapshotBrowser?: () => string | null
   takeSnapshot?: typeof takeSnapshot
+  /** Preview names and per-project consent for previews through the relay; in memory when absent. */
+  gatewayStore?: PreviewGatewayStore
+  /** CANVAS_PREVIEW_GATEWAY=off refuses previews through the relay. */
+  gatewayEnabled?: boolean
+  /** How long a gateway listener may go without a request. */
+  gatewayIdleMs?: number
+}
+
+/** How a viewer that can't reach the proxy asks for a preview through the relay. */
+export interface GatewayOpen {
+  /** The hosted web app's origin: the only page that may frame the preview. */
+  parent?: unknown
+  /** The relay's preview domain (from its /api/relay/info). */
+  previewDomain?: unknown
+  /** The owner just agreed, in Codekin, that this project's previews may go through the relay. */
+  consent?: unknown
+}
+
+/** A gateway listener closes after this long without a request. */
+const GATEWAY_IDLE_MS = 30 * 60_000
+
+/** A preview domain as the relay names it: a bare lower-case hostname. */
+function previewDomainOf(raw: unknown): string | null {
+  if (typeof raw !== 'string' || raw.length > 253) return null
+  const labels = raw.split('.')
+  return labels.length >= 2 && labels.every(l => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(l)) ? raw : null
 }
 
 /** Viewport sizes for snapshots, in CSS pixels. */
@@ -221,6 +252,10 @@ export class PreviewManager {
   private holderIds = new Map<string, string>()
   /** One operation at a time per session (open, launch, stop, restart): no two starts of one server. */
   private queues = new Map<string, Promise<unknown>>()
+  private get gatewayStore(): PreviewGatewayStore {
+    this.deps.gatewayStore ??= new PreviewGatewayStore(null)
+    return this.deps.gatewayStore
+  }
 
   private serial<T>(sessionId: string, op: () => Promise<T>): Promise<T> {
     const run = (this.queues.get(sessionId) ?? Promise.resolve()).then(op, op)
@@ -331,11 +366,12 @@ export class PreviewManager {
    * hosted web app) no proxy is started; the status is kept current instead.
    * Returns an error message, or null.
    */
-  open(sessionId: string, itemId: string, opts: { live?: boolean } = {}): Promise<string | null> {
-    return this.serial(sessionId, () => this.openNow(sessionId, itemId, opts.live !== false))
+  open(sessionId: string, itemId: string, opts: { live?: boolean | 'gateway'; gateway?: GatewayOpen } = {}): Promise<string | null> {
+    const live = opts.live === 'gateway' ? 'gateway' : opts.live !== false
+    return this.serial(sessionId, () => this.openNow(sessionId, itemId, live, opts.gateway ?? {}))
   }
 
-  private async openNow(sessionId: string, itemId: string, live: boolean): Promise<string | null> {
+  private async openNow(sessionId: string, itemId: string, live: boolean | 'gateway', gateway: GatewayOpen = {}): Promise<string | null> {
     try {
       const target = await this.deps.target(sessionId, itemId)
       if (!target) return 'That item is not a preview.'
@@ -346,8 +382,9 @@ export class PreviewManager {
       if (!entry.proc) this.retarget(entry, target.port)
       entry.path = target.path
       entry.lastUsed = Date.now()
-      if (live) await this.ensureProxy(entry)
+      if (live === true) await this.ensureProxy(entry)
       else entry.watched = true
+      if (live === 'gateway') await this.ensureGateway(entry, gateway)
       if (!entry.proc) await this.refresh(entry)
       this.schedule(entry)
       this.emit(entry)
@@ -457,11 +494,13 @@ export class PreviewManager {
     this.entries.delete(key(sessionId, itemId))
     this.sticky.delete(key(sessionId, itemId))
     this.holderIds.delete(key(sessionId, itemId))
+    this.gatewayStore.forget(sessionId, itemId)
     this.teardown(entry)
   }
 
   removeSession(sessionId: string): void {
     for (const entry of [...this.entries.values()]) if (entry.sessionId === sessionId) this.forget(sessionId, entry.itemId)
+    this.gatewayStore.forgetSession(sessionId)
   }
 
   /** Stop every server Codekin started and close the proxies. */
@@ -504,6 +543,8 @@ export class PreviewManager {
       managed: e.managed && !!e.proc,
       ...(e.proxy ? { proxyPort: e.proxy.port, entry: `${PREVIEW_ENTRY_PATH}?k=${e.proxy.key}&to=${encodeURIComponent(e.path)}` } : {}),
       ...(e.proxy && this.settings.publicUrl ? { publicOrigin: publicOriginFor(this.settings, e.proxy.port) } : {}),
+      ...(e.gateway ? { gateway: { name: e.gateway.name } } : e.gatewayUnavailable ? { gateway: { unavailable: e.gatewayUnavailable } } : {}),
+      ...(this.gatewayConsentFor(e.sessionId) ? { gatewayConsent: true } : {}),
       ...(e.config ? { config: e.config } : {}),
       ...(e.command ? { command: e.command } : {}),
       ...(e.exitCode !== undefined ? { exitCode: e.exitCode } : {}),
@@ -511,6 +552,11 @@ export class PreviewManager {
       ...(e.notice ? { notice: e.notice } : {}),
       snapshots: this.snapshotBrowser() !== null,
     }
+  }
+
+  private gatewayConsentFor(sessionId: string): boolean {
+    const dir = this.deps.getSession(sessionId)?.workingDir
+    return !!dir && this.gatewayStore.hasConsent(dir)
   }
 
   private emit(e: Entry): void {
@@ -522,6 +568,90 @@ export class PreviewManager {
     if (err instanceof PreviewError || err instanceof CanvasError) return err.message
     console.error('[preview]', err)
     return 'The preview request failed.'
+  }
+
+  // --- previews through the relay ---
+
+  /** The loopback port serving a preview name through the relay, or null (the connector asks, preview-tunnel.ts). */
+  gatewayPort(name: string): number | null {
+    for (const e of this.entries.values()) if (e.gateway?.name === name) return e.gateway.port
+    return null
+  }
+
+  /** Stop showing a preview through the relay (the owner closed the live view). */
+  closeGateway(sessionId: string, itemId: string): void {
+    const entry = this.entries.get(key(sessionId, itemId))
+    if (!entry?.gateway) return
+    this.stopGateway(entry)
+    this.emit(entry)
+  }
+
+  /** The owner withdrew consent for this session's project: close its previews through the relay. */
+  revokeGateway(sessionId: string): string | null {
+    const session = this.deps.getSession(sessionId)
+    if (!session) return 'Session not found'
+    this.gatewayStore.revoke(session.workingDir)
+    const project = this.projectOf(sessionId)
+    for (const e of this.entries.values()) {
+      if (this.projectOf(e.sessionId) !== project) continue
+      if (e.gateway) this.stopGateway(e)
+      this.emit(e)
+    }
+    return null
+  }
+
+  private projectOf(sessionId: string): string | null {
+    const dir = this.deps.getSession(sessionId)?.workingDir
+    return dir ? projectKey(dir) : null
+  }
+
+  private async ensureGateway(entry: Entry, request: GatewayOpen): Promise<void> {
+    entry.gatewayUnavailable = undefined
+    const refuse = (why: string) => { entry.gatewayUnavailable = why }
+    if (this.deps.gatewayEnabled === false) { refuse('Live previews through the relay are turned off on this computer (CANVAS_PREVIEW_GATEWAY=off).'); return }
+    const parent = parentOrigin(typeof request.parent === 'string' ? request.parent : null)
+    const domain = previewDomainOf(request.previewDomain)
+    if (!parent || !domain) { refuse('The request to show this preview live was malformed.'); return }
+    const session = this.deps.getSession(entry.sessionId)
+    if (!session) { refuse('Session not found'); return }
+    if (request.consent === true) this.gatewayStore.grant(session.workingDir)
+    if (!this.gatewayStore.hasConsent(session.workingDir)) { refuse('consent'); return }
+
+    const name = this.gatewayStore.nameFor(entry.sessionId, entry.itemId)
+    const origin = `https://${name}.${domain}`
+    // Already open for this page and domain: keep it (the app's connections stay up).
+    if (entry.gateway?.origin === origin && entry.gateway.name === name) { entry.gateway.activity.at = Date.now(); return }
+    if (entry.gateway) this.stopGateway(entry)
+
+    const holder = randomBytes(16).toString('base64url')
+    const activity = { at: Date.now() }
+    const server = createPreviewProxy({
+      targetPort: entry.targetPort,
+      key: randomBytes(24).toString('base64url'),
+      cookieName: `${PREVIEW_COOKIE_PREFIX}gw`,
+      holder,
+      publicOrigin: origin,
+      gatewayParent: parent,
+      onActivity: () => { activity.at = Date.now() },
+    })
+    // Only the connector connects; any local process could reach the dev server anyway.
+    if (!await listen(server, 0, '127.0.0.1')) { refuse('Could not open a port for the live preview.'); return }
+    const port = (server.address() as { port: number }).port
+    const idleMs = this.deps.gatewayIdleMs ?? GATEWAY_IDLE_MS
+    const idleTimer = setInterval(() => {
+      if (entry.gateway?.server === server && Date.now() - activity.at > idleMs) { this.stopGateway(entry); this.emit(entry) }
+    }, Math.min(60_000, idleMs))
+    idleTimer.unref()
+    entry.gateway = { server, port, name, origin, activity, idleTimer }
+  }
+
+  private stopGateway(entry: Entry): void {
+    const gw = entry.gateway
+    if (!gw) return
+    entry.gateway = undefined
+    clearInterval(gw.idleTimer)
+    gw.server.closeAllConnections()
+    gw.server.close()
   }
 
   private async ensureProxy(entry: Entry): Promise<void> {
@@ -567,6 +697,8 @@ export class PreviewManager {
   private retarget(entry: Entry, port: number): void {
     if (entry.targetPort === port) return
     this.closeProxy(entry)
+    // The listener forwards to the old port; the next live view opens a new one.
+    this.stopGateway(entry)
     entry.targetPort = port
     entry.error = undefined
     entry.notice = undefined
@@ -583,6 +715,7 @@ export class PreviewManager {
   private teardown(entry: Entry): void {
     if (entry.proc) this.kill(entry)
     this.closeProxy(entry)
+    this.stopGateway(entry)
     if (entry.probeTimer) clearTimeout(entry.probeTimer)
     if (entry.logTimer) clearTimeout(entry.logTimer)
     entry.probeTimer = undefined

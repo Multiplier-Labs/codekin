@@ -5,6 +5,7 @@ import net from 'net'
 import type { AddressInfo } from 'net'
 import { tmpdir } from 'os'
 import path from 'path'
+import { PreviewGatewayStore } from './preview-gateway-store.js'
 import { devServerEnv, parsePreviewPublicUrl, PreviewManager, previewFrameSrc, previewSettings, probePort, publicOriginFor } from './preview-manager.js'
 import type { CanvasItem, CanvasItemSource, PreviewState, PreviewTarget, Session, WsServerMessage } from './types.js'
 
@@ -239,6 +240,123 @@ describe('PreviewManager', () => {
     } finally {
       dev.close()
     }
+  })
+
+  describe('through the relay', () => {
+    const PARENT = 'https://codekin.example.com'
+    const DOMAIN = 'preview.example.net'
+    const gw = (extra: Record<string, unknown> = {}) => ({ live: 'gateway' as const, gateway: { parent: PARENT, previewDomain: DOMAIN, ...extra } })
+    const get = (port: number, path: string, host: string) => new Promise<{ status: number; headers: http.IncomingHttpHeaders; body: string }>((resolve, reject) => {
+      http.get({ host: '127.0.0.1', port, path, headers: { host } }, (res) => {
+        let body = ''
+        res.on('data', (c: Buffer) => { body += c.toString() })
+        res.on('end', () => { resolve({ status: res.statusCode ?? 0, headers: res.headers, body }) })
+      }).on('error', reject)
+    })
+
+    beforeEach(() => { items.set('agent-1', { item: { id: 'agent-1' } as CanvasItem, target: { port: devPort, path: '/' } }) })
+
+    it('asks for consent first, then serves the preview on its name without an entry key', async () => {
+      expect(await manager.open('s1', 'agent-1', gw())).toBeNull()
+      expect(last()?.gateway).toEqual({ unavailable: 'consent' })
+      expect(last()?.gatewayConsent).toBeUndefined()
+
+      expect(await manager.open('s1', 'agent-1', gw({ consent: true }))).toBeNull()
+      const state = last()!
+      expect(state.gatewayConsent).toBe(true)
+      expect(state.proxyPort).toBeUndefined()
+      const name = (state.gateway as { name: string }).name
+      expect(name).toMatch(/^[a-z0-9]{20}$/)
+      const port = manager.gatewayPort(name)!
+      expect(port).toBeGreaterThan(0)
+      expect(manager.gatewayPort('zzzzzzzzzzzzzzzzzzzz')).toBeNull()
+
+      const dev = http.createServer((q, s) => { s.setHeader('Content-Type', 'text/html'); s.setHeader('Set-Cookie', 'sid=1; Path=/'); s.end(`<html><head></head><body>${q.headers.host}</body></html>`) })
+      await new Promise<void>(r => dev.listen(devPort, '127.0.0.1', r))
+      try {
+        const page = await get(port, '/', `${name}.${DOMAIN}`)
+        expect(page.status).toBe(200)
+        expect(page.body).toContain(`localhost:${devPort}`)
+        expect(page.body).toContain('/__codekin/preview.js')
+        expect(page.headers['set-cookie']).toEqual(['sid=1; Path=/; Secure; SameSite=None; Partitioned'])
+        expect(page.headers['content-security-policy']).toBe(`frame-ancestors ${PARENT}`)
+        // The relay's entry admitted the browser; the proxy's own entry isn't served here.
+        expect((await get(port, '/__codekin/enter?k=x', `${name}.${DOMAIN}`)).status).toBe(404)
+        const script = await get(port, '/__codekin/preview.js', `${name}.${DOMAIN}`)
+        expect(script.body).toContain(JSON.stringify([PARENT]))
+      } finally {
+        dev.close()
+      }
+    })
+
+    it('keeps the name, closes on request, and stops when consent is withdrawn', async () => {
+      await manager.open('s1', 'agent-1', gw({ consent: true }))
+      const name = (last()!.gateway as { name: string }).name
+      manager.closeGateway('s1', 'agent-1')
+      expect(last()?.gateway).toBeUndefined()
+      expect(manager.gatewayPort(name)).toBeNull()
+
+      // Consent is remembered for the project; the name is stable.
+      await manager.open('s1', 'agent-1', gw())
+      expect(last()?.gateway).toEqual({ name })
+      expect(manager.revokeGateway('s1')).toBeNull()
+      expect(last()?.gateway).toBeUndefined()
+      expect(last()?.gatewayConsent).toBeUndefined()
+      expect(manager.gatewayPort(name)).toBeNull()
+      await manager.open('s1', 'agent-1', gw())
+      expect(last()?.gateway).toEqual({ unavailable: 'consent' })
+    })
+
+    it('refuses malformed requests and a machine that turned it off', async () => {
+      await manager.open('s1', 'agent-1', { live: 'gateway', gateway: { parent: 'javascript:x', previewDomain: DOMAIN, consent: true } })
+      expect(last()?.gateway).toEqual({ unavailable: 'The request to show this preview live was malformed.' })
+      await manager.open('s1', 'agent-1', { live: 'gateway', gateway: { parent: PARENT, previewDomain: 'Evil.example/x', consent: true } })
+      expect((last()?.gateway as { unavailable: string }).unavailable).toMatch(/malformed/)
+
+      const off = new PreviewManager({
+        getSession: () => session(), broadcast: (_s, msg) => { sent.push(msg) },
+        target: async (_s, itemId) => items.get(itemId)?.target ?? null,
+        publish: async () => { throw new Error('unused') },
+        gatewayEnabled: false,
+      })
+      off.configure({ ports: [], host: '127.0.0.1', denied: new Set() })
+      await off.open('s1', 'agent-1', gw({ consent: true }))
+      expect((last()?.gateway as { unavailable: string }).unavailable).toMatch(/CANVAS_PREVIEW_GATEWAY=off/)
+      await off.shutdown()
+    })
+
+    it('closes the listener when the preview is deleted, or idle', async () => {
+      await manager.open('s1', 'agent-1', gw({ consent: true }))
+      const name = (last()!.gateway as { name: string }).name
+      manager.forget('s1', 'agent-1')
+      expect(manager.gatewayPort(name)).toBeNull()
+
+      const quick = new PreviewManager({
+        getSession: () => session(), broadcast: (_s, msg) => { sent.push(msg) },
+        target: async (_s, itemId) => items.get(itemId)?.target ?? null,
+        publish: async () => { throw new Error('unused') },
+        gatewayIdleMs: 100,
+      })
+      quick.configure({ ports: [], host: '127.0.0.1', denied: new Set() })
+      await quick.open('s1', 'agent-1', gw({ consent: true }))
+      const quickName = (last()!.gateway as { name: string }).name
+      expect(quick.gatewayPort(quickName)).not.toBeNull()
+      await until(() => quick.gatewayPort(quickName) === null ? true : undefined)
+      await quick.shutdown()
+    })
+
+    it('keeps names and consent on disk', async () => {
+      const file = path.join(root, 'preview-gateway.json')
+      const store = new PreviewGatewayStore(file)
+      const name = store.nameFor('s1', 'agent-1')
+      store.grant(root)
+      const again = new PreviewGatewayStore(file)
+      expect(again.nameFor('s1', 'agent-1')).toBe(name)
+      expect(again.hasConsent(root)).toBe(true)
+      expect(again.hasConsent(path.join(root, '.'))).toBe(true)
+      again.forgetSession('s1')
+      expect(new PreviewGatewayStore(file).nameFor('s1', 'agent-1')).not.toBe(name)
+    })
   })
 
   it('names the proxy\'s public address when one is configured', async () => {

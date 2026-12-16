@@ -289,6 +289,16 @@ app.get('/api/canvas/sandbox', (req, res) => {
   res.json({ origin: canvasSandbox.origin, port: canvasSandbox.dir && sandboxListening() ? canvasSandbox.port : null })
 })
 
+// Previews through the relay: which loopback port serves a preview name. Only
+// the connector asks, with the machine token (relay/connector-preview.ts);
+// the relay's REST proxy never reaches it (not on its allowlist).
+app.get('/api/previews/gateway/:name', (req, res) => {
+  if (!verifyToken(extractToken(req))) return res.status(401).json({ error: 'Unauthorized' })
+  const port = sessions.previews.gatewayPort(req.params.name)
+  if (port === null) return res.status(404).json({ error: 'not_open' })
+  res.set('Cache-Control', 'no-store').json({ port })
+})
+
 configureOpenCodeServerEnv(prepareOpenCodeCanvas({ dataDir: DATA_DIR, port, masterToken: authToken }))
 app.use(createCanvasRouter(extractToken, verifyTokenOrSessionToken, () => sessions.canvas, {
   verify: (token) => verifyOpenCodeCanvasToken(authToken, token),

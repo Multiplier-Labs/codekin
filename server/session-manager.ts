@@ -31,6 +31,7 @@ import { SessionArchive } from './session-archive.js'
 import type { DiffFileStatus, DiffScope, DiffView, PrStatus, ReviewComment, Session, SessionInfo, TaskItem, WorktreeRemovalPreflight, WorktreeState, WsServerMessage } from './types.js'
 import { cleanupWorkspace } from './webhook-workspace.js'
 import { DATA_DIR, PORT } from './config.js'
+import { PreviewGatewayStore } from './preview-gateway-store.js'
 import { CanvasStore } from './canvas-store.js'
 import { CanvasSessions } from './canvas-sessions.js'
 import { PreviewManager } from './preview-manager.js'
@@ -202,6 +203,9 @@ export class SessionManager {
       target: (sessionId, itemId) => this.canvas.previewTarget(sessionId, itemId),
       publish: (sessionId, input, source) => this.canvas.publishPreview(sessionId, input, source),
       publishSnapshot: (sessionId, previewItemId, image, meta) => this.canvas.publishSnapshot(sessionId, previewItemId, image, meta),
+      // Previews through the relay (docs/SELF-HOSTED-RELAY.md, "Live previews").
+      gatewayStore: new PreviewGatewayStore(path.join(DATA_DIR, 'preview-gateway.json')),
+      gatewayEnabled: process.env.CANVAS_PREVIEW_GATEWAY?.trim() !== 'off',
     })
     this.appToolCalls = new AppToolCalls({
       appServer: (sessionId, itemId) => this.canvas.mcpAppServer(sessionId, itemId),

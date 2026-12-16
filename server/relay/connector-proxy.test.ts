@@ -31,6 +31,10 @@ describe('checkProxyRequest', () => {
     expect(checkProxyRequest(asOwner({ method: 'GET', path: '/api/sessions/archived/abc' })).allowed).toBe(true)
   })
 
+  it('never lets a browser ask which local port serves a preview name', () => {
+    expect(checkProxyRequest(asOwner({ method: 'GET', path: '/api/previews/gateway/abcdefghij0123456789' })).allowed).toBe(false)
+  })
+
   it('never proxies the native folder dialog, even for the owner', () => {
     expect(checkProxyRequest(asOwner({ method: 'GET', path: '/api/native/folder-picker' })).allowed).toBe(false)
     expect(checkProxyRequest(asOwner({ method: 'POST', path: '/api/native/pick-folder' })).allowed).toBe(false)

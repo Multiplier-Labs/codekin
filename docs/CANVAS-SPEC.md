@@ -278,7 +278,14 @@ A `preview` item shows a dev server running on the machine Codekin runs on.
   - The preview is then framed by another site, so its cookies are third-party cookies. On the HTTPS address Codekin's own cookies are `__Host-` cookies with `SameSite=None; Secure; Partitioned`, and the app's cookies are rewritten to that form, the only one browsers keep inside a cross-site frame. Cookies don't carry between the frame and a tab opened with **Open in a new tab**.
   - Browsers that keep all cookies out of cross-site frames show "Open this preview from the Canvas" inside the frame. This includes Safari versions without partitioned cookies. Canvas then suggests **Open in a new tab**, which works everywhere.
   - Without `CANVAS_PREVIEW_PUBLIC_URL`, Canvas offers **Open in a new tab** instead.
-- **Not through the relay.** The hosted web app and relay sessions can't reach the proxy ports. Canvas says so and offers a snapshot instead (below), and the agent still sees the item. The hosted web app asks only for the preview's status, so Codekin starts no proxy for it, and the connector removes the proxy's port and key from preview state before it crosses the relay. The agent is told that picking elements works only where the user's browser reaches the machine.
+- **Through the relay.** The hosted web app and relay sessions can't reach the proxy ports. By default Canvas offers a snapshot instead (below). The hosted web app asks only for the preview's status, so Codekin starts no proxy for it, and the connector removes the proxy's port, key and public address from preview state before it crosses the relay.
+  - **Show live.** On a relay with a preview domain ([SELF-HOSTED-RELAY.md](SELF-HOSTED-RELAY.md), "Live previews through the relay"), the owner can choose **Show live** instead.
+  - **Consent.** The first time for a project, Canvas asks for consent and says that whoever runs the relay can see the app's traffic and send its dev server requests while it is open. Consent is kept per project, on the machine, in `preview-gateway.json` in Codekin's data directory. **Turn off for this project** withdraws it.
+  - **The listener.** Codekin opens a second listener for the preview on a loopback port. It runs in gateway mode: no entry key, because the relay has checked the user, and the parent page is the one named in the owner's signed request.
+  - **The address.** The preview gets a stable name, so the app's storage on `https://<name>.<preview domain>` survives reopening.
+  - **The tunnel.** The connector pipes the relay's tunnel streams to that listener, and only for names Codekin has open.
+  - **Closing.** The listener closes when the live view is stopped, the item or session is deleted, the server's port changes, or after 30 minutes without requests.
+  - **Turning it off.** `CANVAS_PREVIEW_GATEWAY=off` turns it off on a machine.
 - **Tunnels.** If you reach Codekin through an SSH tunnel, forward the preview ports too.
 
 ### Snapshots

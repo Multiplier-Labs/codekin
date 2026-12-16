@@ -21,6 +21,8 @@
 #   doesn't count same-host WebSockets as 'self'.
 # - frame-src allows only the Canvas sandbox page (nginx/sandbox.example);
 #   use 'none' if you don't serve one (charts and HTML items then show source).
+#   With live previews through the relay (RELAY_PREVIEW_DOMAIN,
+#   nginx/preview.example), add https://*.PREVIEW_DOMAIN to frame-src.
 # - Relay deployments can collect violation reports in the relay log: append
 #   `; report-uri /api/csp-report` to the policy. The local server has no
 #   such endpoint, so leave it out there.

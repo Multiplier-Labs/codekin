@@ -10,14 +10,25 @@
  * Snapshot loads the page in a headless browser on the machine and opens
  * the screenshot as an image item; with Full page on, it captures the
  * page's whole height. That is how the hosted web app (which
- * can't reach the preview proxy) shows a preview at all.
+ * can't reach the preview proxy) shows a preview by default.
+ *
+ * Through a relay with a preview domain, the owner can also choose Show
+ * live: once per project they agree that the relay may carry the page
+ * (PreviewLiveConsent), the machine opens a listener for it, and the frame
+ * loads `https://<name>.<preview domain>` through a one-time relay ticket.
+ * The desktop app's windows don't frame that domain, so there it opens in
+ * the default browser.
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   IconAlertTriangle, IconArrowAutofitHeight, IconArrowLeft, IconArrowRight, IconCamera, IconClick, IconDeviceDesktop, IconDeviceMobile, IconDeviceTablet,
-  IconExternalLink, IconInfoCircle, IconLoader2, IconPlayerPlay, IconPlayerStop, IconRefresh, IconRotateClockwise, IconSend, IconTerminal2, IconX,
+  IconBroadcast, IconBroadcastOff, IconExternalLink, IconInfoCircle, IconLoader2, IconPlayerPlay, IconPlayerStop, IconRefresh, IconRotateClockwise, IconSend, IconTerminal2, IconX,
 } from '@tabler/icons-react'
+import { relayMachineId } from '../../lib/ccApi'
+import { isDesktopWebView } from '../../lib/desktopLinks'
+import { previewTicket, useRelayPreviewDomain } from '../../lib/relayPreview'
+import { PreviewLiveConsent } from './PreviewLiveConsent'
 import type { PreviewApi } from '../../hooks/useCanvas'
 import type { CanvasItem, PreviewLaunchConfig, PreviewState, PreviewTarget } from '../../types'
 import { LaunchCommand } from './LaunchCommand'
@@ -37,6 +48,8 @@ interface Props {
 }
 
 const HOSTED = import.meta.env.VITE_APP_MODE === 'hosted'
+/** The desktop app's windows refuse frames from the preview domain: live previews open in the browser there. */
+const DESKTOP = isDesktopWebView()
 const VIEWPORTS = { full: null, tablet: 820, phone: 390 } as const
 type Viewport = keyof typeof VIEWPORTS
 const MAX_CONSOLE = 200
@@ -64,19 +77,53 @@ export function PreviewView({ item, content, preview, onAttach, isMobile }: Prop
   const requestConfigs = preview.requestConfigs
   useEffect(() => { if (target?.config) requestConfigs() }, [target?.config, requestConfigs])
 
+  // Live through the relay (hosted only): the relay's preview domain, and whether the owner chose it here.
+  const previewDomain = useRelayPreviewDomain(HOSTED)
+  const machineId = HOSTED ? relayMachineId() : null
+  const [live, setLive] = useState(false)
+  const [asking, setAsking] = useState(false)
+  const [liveError, setLiveError] = useState<string | null>(null)
+  const [gatewaySrc, setGatewaySrc] = useState<string | null>(null)
+  /** The owner just agreed: a 'consent' refusal still on screen is from before. */
+  const agreed = useRef(false)
+  /** Desktop app: open the live page in the browser once the machine names it. */
+  const openWhenNamed = useRef(false)
+  const gatewayName = state?.gateway && 'name' in state.gateway ? state.gateway.name : null
+  const gatewayUnavailable = state?.gateway && 'unavailable' in state.gateway ? state.gateway.unavailable : null
+  const liveAvailable = HOSTED && !!previewDomain && !!machineId
+
   // Ask for the proxy whenever the item (or where it points) changes.
-  // The hosted web app can't reach it, so there it asks for the status only.
+  // The hosted web app can't reach it, so there it asks for the status only,
+  // or, shown live, for the listener that carries it through the relay.
   const openPreview = preview.open
+  const openLive = preview.openLive
   // …and after every (re)join: a restarted Codekin has new proxies.
   const joinGeneration = preview.generation
-  useEffect(() => { openPreview(item.id, !HOSTED) }, [item.id, content, openPreview, joinGeneration])
+  useEffect(() => {
+    if (HOSTED && live && previewDomain) openLive(item.id, { parent: window.location.origin, previewDomain })
+    else openPreview(item.id, !HOSTED)
+  }, [item.id, content, openPreview, openLive, joinGeneration, live, previewDomain])
+
+  // Consent was withdrawn (from another tab or device): ask again rather than show it.
+  useEffect(() => {
+    if (gatewayName) agreed.current = false
+    if (live && gatewayUnavailable === 'consent' && !agreed.current) {
+      setLive(false) // eslint-disable-line react-hooks/set-state-in-effect -- follows the machine's answer
+      setAsking(true)
+    }
+  }, [live, gatewayName, gatewayUnavailable])
 
   // Over https the proxy's own http origin can't be framed; its public https address can.
   const secure = window.location.protocol === 'https:'
-  const origin = state?.proxyPort ? (secure && state.publicOrigin ? state.publicOrigin : previewOrigin(state.proxyPort, window.location)) : null
+  const liveOrigin = gatewayName && previewDomain ? `https://${gatewayName}.${previewDomain}` : null
+  const origin = HOSTED
+    ? liveOrigin
+    : state?.proxyPort ? (secure && state.publicOrigin ? state.publicOrigin : previewOrigin(state.proxyPort, window.location)) : null
   const mixed = secure && !state?.publicOrigin
   const running = state?.status === 'running'
-  const showFrame = !HOSTED && !mixed && running && !!origin && !!state.entry
+  const showFrame = HOSTED
+    ? live && running && !!gatewaySrc && !DESKTOP
+    : !mixed && running && !!origin && !!state?.entry
 
   /** Path the frame was last sent to (by us); `current` is where the app says it is now. */
   const [loadPath, setLoadPath] = useState(target?.path ?? '/')
@@ -100,8 +147,20 @@ export function PreviewView({ item, content, preview, onAttach, isMobile }: Prop
     setCurrent(null)
   }, [target?.path, target?.port])
 
+  // Through the relay each frame load takes a fresh one-time ticket.
+  useEffect(() => {
+    setGatewaySrc(null) // eslint-disable-line react-hooks/set-state-in-effect -- a ticket opens one frame load
+    if (!HOSTED || DESKTOP || !live || !gatewayName || !running || !machineId) return
+    let cancelled = false
+    previewTicket(machineId, gatewayName, loadPath).then(
+      (url) => { if (!cancelled) { setGatewaySrc(url); setLiveError(null) } },
+      (err: unknown) => { if (!cancelled) setLiveError(err instanceof Error ? err.message : 'The relay would not open this preview.') },
+    )
+    return () => { cancelled = true }
+  }, [live, gatewayName, running, machineId, loadPath, generation])
+
   // Each time the frame (re)mounts it starts unconnected, with an empty console.
-  const frameKey = `${origin ?? ''}|${state?.entry ?? ''}|${generation}|${showFrame ? 'on' : 'off'}`
+  const frameKey = `${origin ?? ''}|${(HOSTED ? gatewaySrc : state?.entry) ?? ''}|${generation}|${showFrame ? 'on' : 'off'}`
   useEffect(() => {
     setConnected(false) // eslint-disable-line react-hooks/set-state-in-effect -- reset per frame load
     setLoadedUnconnected(false)
@@ -109,7 +168,9 @@ export function PreviewView({ item, content, preview, onAttach, isMobile }: Prop
     setConsoleEntries([])
   }, [frameKey])
 
-  const src = showFrame && origin && state.entry ? entryUrl(origin, state.entry, loadPath, window.location.origin) : null
+  const src = HOSTED
+    ? (showFrame ? gatewaySrc : null)
+    : showFrame && origin && state?.entry ? entryUrl(origin, state.entry, loadPath, window.location.origin) : null
 
   const post = useCallback((msg: ToPreview) => {
     if (origin) frameRef.current?.contentWindow?.postMessage(msg, origin)
@@ -173,9 +234,52 @@ export function PreviewView({ item, content, preview, onAttach, isMobile }: Prop
     setGeneration(g => g + 1)
   }
   const openInTab = () => {
+    if (HOSTED) {
+      if (!gatewayName || !machineId) return
+      // Opened now, while the click still counts; pointed at the page once the relay answers.
+      const tab = DESKTOP ? null : window.open('', '_blank')
+      if (tab) tab.opener = null
+      previewTicket(machineId, gatewayName, current?.path ?? loadPath).then(
+        // The desktop app opens another site's address in the default browser.
+        (url) => { if (tab) tab.location.href = url; else window.location.assign(url) },
+        (err: unknown) => { tab?.close(); setLiveError(err instanceof Error ? err.message : 'The relay would not open this preview.') },
+      )
+      return
+    }
     // A tab of its own: no parent to bind it to.
     if (origin && state?.entry) window.open(entryUrl(origin, state.entry, current?.path ?? loadPath), '_blank', 'noopener,noreferrer')
   }
+
+  const startLive = () => {
+    setLiveError(null)
+    if (DESKTOP) openWhenNamed.current = true
+    if (state?.gatewayConsent) setLive(true)
+    else setAsking(true)
+  }
+  const agree = () => {
+    if (!previewDomain) return
+    agreed.current = true
+    setAsking(false)
+    preview.openLive(item.id, { parent: window.location.origin, previewDomain, consent: true })
+    setLive(true)
+  }
+  const stopLive = () => {
+    setLive(false)
+    setGatewaySrc(null)
+    openWhenNamed.current = false
+    preview.closeLive(item.id)
+  }
+  const turnOffForProject = () => {
+    stopLive()
+    preview.revokeLive()
+  }
+
+  // Desktop app: the live page opens in the default browser once the machine has named it.
+  useEffect(() => {
+    if (!DESKTOP || !live || !gatewayName || !openWhenNamed.current) return
+    openWhenNamed.current = false
+    openInTab()
+  })
 
   // Server output: fetched when the drawer opens on it, then kept current by broadcasts.
   const requestLogs = preview.requestLogs
@@ -202,6 +306,8 @@ export function PreviewView({ item, content, preview, onAttach, isMobile }: Prop
     : !running ? 'Snapshots need the dev server to be running'
     : `Load this page in a browser on the computer Codekin runs on, and keep a screenshot (${isMobile ? 'phone' : viewport} size${fullPage ? ', full page' : ''})`
   const note = snap.error
+    || liveError
+    || (gatewayUnavailable && gatewayUnavailable !== 'consent' ? gatewayUnavailable : undefined)
     || state?.notice
     || (running ? state.error : undefined)
     || (showFrame && loadedUnconnected
@@ -283,8 +389,21 @@ export function PreviewView({ item, content, preview, onAttach, isMobile }: Prop
             <IconPlayerPlay size={15} className="text-success-5" /> Start
           </button>
         )}
-        <button type="button" onClick={openInTab} disabled={!origin || !state?.entry || HOSTED} className={ICON_BTN} title="Open in a new tab" aria-label="Open in a new tab"><IconExternalLink size={17} /></button>
+        {HOSTED && live && (
+          <button type="button" onClick={stopLive} className={ICON_BTN} title="Stop showing it live (snapshots only)" aria-label="Stop showing live"><IconBroadcastOff size={17} /></button>
+        )}
+        <button type="button" onClick={openInTab} disabled={HOSTED ? !(live && gatewayName) : !origin || !state?.entry} className={ICON_BTN} title="Open in a new tab" aria-label="Open in a new tab"><IconExternalLink size={17} /></button>
       </div>
+
+      {HOSTED && live && (
+        <div className="flex shrink-0 items-start gap-2 border-b border-edge bg-surface px-3 py-1.5 text-meta text-ink-muted" role="note">
+          <IconBroadcast size={15} className="mt-0.5 shrink-0 text-warning-5" aria-hidden />
+          <span className="min-w-0 flex-1">
+            Live through the relay: whoever runs it can see this app&apos;s traffic.{DESKTOP ? ' It opens in your browser.' : ''}
+          </span>
+          <button type="button" onClick={turnOffForProject} className="shrink-0 text-meta text-ink underline hover:text-ink-muted">Turn off for this project</button>
+        </div>
+      )}
 
       {note && (
         <div className="flex shrink-0 items-start gap-2 border-b border-edge bg-surface px-3 py-1.5 text-meta text-ink-muted" role="note">
@@ -300,7 +419,7 @@ export function PreviewView({ item, content, preview, onAttach, isMobile }: Prop
             key={frameKey}
             ref={frameRef}
             src={src}
-            title={`Preview of localhost:${state.targetPort}`}
+            title={`Preview of localhost:${state?.targetPort ?? target.port}`}
             onLoad={onFrameLoad}
             // Its own origin; no navigating Codekin's tab.
             sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-modals allow-downloads"
@@ -318,6 +437,17 @@ export function PreviewView({ item, content, preview, onAttach, isMobile }: Prop
             onOpenTab={origin && state?.entry && !HOSTED ? openInTab : undefined}
             onSnapshot={canSnapshot ? takeSnapshot : undefined}
             snapshotBusy={snap.busy}
+            onShowLive={liveAvailable && running && !live ? startLive : undefined}
+            liveOpening={HOSTED && live && running && !DESKTOP}
+            onOpenLiveTab={HOSTED && live && DESKTOP && !!gatewayName ? openInTab : undefined}
+          />
+        )}
+        {asking && previewDomain && (
+          <PreviewLiveConsent
+            previewDomain={previewDomain}
+            relayHost={window.location.host}
+            onAgree={agree}
+            onCancel={() => { setAsking(false); openWhenNamed.current = false }}
           />
         )}
       </div>
@@ -370,7 +500,7 @@ function StatusPill({ state }: { state: PreviewState | undefined }) {
   )
 }
 
-function PreviewStatus({ state, target, mixed, logs, onStart, onOpenTab, onSnapshot, snapshotBusy, launchConfig }: {
+function PreviewStatus({ state, target, mixed, logs, onStart, onOpenTab, onSnapshot, snapshotBusy, launchConfig, onShowLive, liveOpening, onOpenLiveTab }: {
   launchConfig?: PreviewLaunchConfig
   state: PreviewState | undefined
   target: PreviewTarget
@@ -380,16 +510,30 @@ function PreviewStatus({ state, target, mixed, logs, onStart, onOpenTab, onSnaps
   onOpenTab?: () => void
   onSnapshot?: () => void
   snapshotBusy?: boolean
+  /** Hosted, on a relay with a preview domain: show the running page live through it. */
+  onShowLive?: () => void
+  /** Shown live, the frame is on its way (machine listener, relay ticket). */
+  liveOpening?: boolean
+  /** Shown live in the desktop app: open it in the default browser (again). */
+  onOpenLiveTab?: () => void
 }) {
   const port = state?.targetPort ?? target.port
   const tail = logs.slice(-8)
   let title: string
   let body: string
-  if (HOSTED && state?.status === 'running') {
-    title = 'Live previews show on the computer running Codekin'
-    body = state.snapshots
-      ? `The hosted web app can't reach localhost:${port} on that computer. Take a snapshot to see the page here: Codekin loads it in a browser there.`
-      : `The hosted web app can't reach localhost:${port} on that computer. Snapshots would show it here, but they need Chrome or Chromium installed there.`
+  if (HOSTED && state?.status === 'running' && onOpenLiveTab) {
+    title = 'Shown live in your browser'
+    body = 'The desktop app opens live previews in your default browser.'
+  } else if (HOSTED && state?.status === 'running' && liveOpening) {
+    title = 'Opening the live preview…'
+    body = 'The computer is opening the page for the relay.'
+  } else if (HOSTED && state?.status === 'running') {
+    title = onShowLive ? 'Show the page here' : 'Live previews show on the computer running Codekin'
+    body = onShowLive
+      ? `Show live loads localhost:${port} from that computer through the relay. ${state.snapshots ? 'A snapshot loads it in a browser there and keeps a picture.' : ''}`.trim()
+      : state.snapshots
+        ? `The hosted web app can't reach localhost:${port} on that computer. Take a snapshot to see the page here: Codekin loads it in a browser there.`
+        : `The hosted web app can't reach localhost:${port} on that computer. Snapshots would show it here, but they need Chrome or Chromium installed there.`
   } else if (!state) {
     title = 'Connecting…'
     body = ''
@@ -424,8 +568,18 @@ function PreviewStatus({ state, target, mixed, logs, onStart, onOpenTab, onSnaps
           <LaunchCommand config={launchConfig} />
         </div>
       )}
-      {(onStart || (onOpenTab && mixed) || onSnapshot || snapshotBusy) && (
-        <div className="mt-4 flex gap-2">
+      {(onStart || (onOpenTab && mixed) || onSnapshot || snapshotBusy || onShowLive || onOpenLiveTab) && (
+        <div className="mt-4 flex flex-wrap gap-2">
+          {onShowLive && (
+            <button type="button" onClick={onShowLive} className="flex items-center gap-1.5 rounded-control bg-primary-fill px-3 py-1.5 text-meta font-medium text-on-primary-fill hover:opacity-90">
+              <IconBroadcast size={15} aria-hidden /> Show live
+            </button>
+          )}
+          {onOpenLiveTab && (
+            <button type="button" onClick={onOpenLiveTab} className="flex items-center gap-1.5 rounded-control bg-primary-fill px-3 py-1.5 text-meta font-medium text-on-primary-fill hover:opacity-90">
+              <IconExternalLink size={15} aria-hidden /> Open in your browser
+            </button>
+          )}
           {(onSnapshot || snapshotBusy) && (
             <button type="button" onClick={onSnapshot} disabled={!onSnapshot} className="flex items-center gap-1.5 rounded-control bg-primary-fill px-3 py-1.5 text-meta font-medium text-on-primary-fill hover:opacity-90 disabled:opacity-60">
               {snapshotBusy ? <IconLoader2 size={15} className="animate-spin" aria-hidden /> : <IconCamera size={15} aria-hidden />} {snapshotBusy ? 'Taking a snapshot…' : 'Take a snapshot'}

@@ -104,8 +104,16 @@ export type WsClientMessage =
    * Get a preview item's proxy ready to frame, and its state. `live: false`
    * comes from a viewer that can't frame the proxy (the hosted web app): it
    * gets the server's status without a proxy being started for it.
+   * `live: 'gateway'` shows it through the relay instead: `parent` is the
+   * hosted web app's origin, `previewDomain` the relay's, and `consent`
+   * records that the owner agreed for this project (sent only from that
+   * dialog).
    */
-  | { type: 'preview_open'; itemId: string; live?: boolean }
+  | { type: 'preview_open'; itemId: string; live?: boolean | 'gateway'; parent?: string; previewDomain?: string; consent?: boolean }
+  /** Stop showing a preview through the relay. */
+  | { type: 'preview_gateway_close'; itemId: string }
+  /** Withdraw this session's project's consent to show previews through the relay, and close them. */
+  | { type: 'preview_gateway_revoke' }
   /** Start a launch configuration by name, after the user saw it; `digest` is the shown config's (refused if the file changed since). */
   | { type: 'preview_launch'; name: string; digest?: string }
   /** Stop or restart a server Codekin started. */
@@ -311,6 +319,14 @@ export interface PreviewState {
   entry?: string
   /** The proxy's public HTTPS origin (CANVAS_PREVIEW_PUBLIC_URL), for Codekin pages served over HTTPS. */
   publicOrigin?: string
+  /**
+   * Through the relay: the preview's name on the relay's preview domain
+   * while it is shown live, or why it can't be (`consent` when the project
+   * hasn't agreed yet).
+   */
+  gateway?: { name: string } | { unavailable: string }
+  /** This session's project agreed to show previews through the relay. */
+  gatewayConsent?: boolean
   /** Codekin started the server (from a launch configuration) and can stop or restart it. */
   managed: boolean
   config?: string

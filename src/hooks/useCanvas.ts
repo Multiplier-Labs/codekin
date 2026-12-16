@@ -41,6 +41,16 @@ export interface PreviewApi {
   /** Get the item's proxy ready and its state (on showing it). */
   /** `live: false`: this viewer can't frame the proxy, so only its status is wanted. */
   open: (itemId: string, live?: boolean) => void
+  /**
+   * Show it through the relay (hosted web app): the machine opens a listener
+   * for it, and its state names it on the relay's preview domain. `consent`
+   * only from the dialog where the owner agreed for this project.
+   */
+  openLive: (itemId: string, request: { parent: string; previewDomain: string; consent?: boolean }) => void
+  /** Stop showing it through the relay. */
+  closeLive: (itemId: string) => void
+  /** Withdraw this project's consent to show previews through the relay. */
+  revokeLive: () => void
   /** Start a launch configuration the user saw (`digest` from its config), then show its preview. */
   launch: (name: string, digest: string | undefined) => void
   stop: (itemId: string) => void
@@ -393,6 +403,11 @@ export function useCanvas(sessionId: string | null, send: (msg: WsClientMessage)
   const previewActions = useMemo(() => ({
     requestConfigs: () => { if (sessionId) send({ type: 'preview_configs' }) },
     open: (itemId: string, live = true) => { if (sessionId) send({ type: 'preview_open', itemId, ...(live ? {} : { live: false }) }) },
+    openLive: (itemId: string, request: { parent: string; previewDomain: string; consent?: boolean }) => {
+      if (sessionId) send({ type: 'preview_open', itemId, live: 'gateway', parent: request.parent, previewDomain: request.previewDomain, ...(request.consent ? { consent: true } : {}) })
+    },
+    closeLive: (itemId: string) => { if (sessionId) send({ type: 'preview_gateway_close', itemId }) },
+    revokeLive: () => { if (sessionId) send({ type: 'preview_gateway_revoke' }) },
     launch: (name: string, digest: string | undefined) => {
       if (!sessionId) return
       setNotice(null)

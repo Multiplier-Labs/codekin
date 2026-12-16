@@ -1052,7 +1052,7 @@ What the app does over the relay today, and what L2 changes for it:
 | File upload | REST, up to 8 MiB | Sealed, one base64 pass |
 | Changes panel, diffs, docs browser | Stream and REST | Sealed |
 | Canvas items, charts, HTML, snapshots | Stream frames; rendered in the sandbox frame through `postMessage` | Sealed in transit. The sandbox origin is frontend code, so it falls under §2.3 and L3 |
-| Canvas live preview | Not available through a relay (snapshots instead) | Unchanged |
+| Canvas live preview | Snapshots; optionally live through the relay's preview domain (SELF-HOSTED-RELAY.md, "Live previews through the relay"), opened by a signed `preview_open` | Outside encryption, like webhooks: while a preview is shown live, the relay carries its HTTP and WebSocket traffic in clear and could send its dev server requests. Opt-in per project, owner only |
 | Automations, Deployments, Joe, Tasks, Settings, Webhooks settings | REST | Sealed |
 | Sharing | Relay records, signed grants, connector checks | Grantees encrypt with a first-use pin (§8.6). Relay-side mirrors are skipped (§8.11) |
 | "Session needs you" title count, notifications | Computed in the page from stream frames | Unchanged |
