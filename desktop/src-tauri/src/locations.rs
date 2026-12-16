@@ -25,6 +25,15 @@ pub struct Location {
         skip_serializing_if = "Option::is_none"
     )]
     pub canvas_sandbox: Option<String>,
+    /// The relay's preview domain, from `/api/relay/info`: live Canvas
+    /// previews load from `https://<name>.<domain>` in a frame. Refreshed
+    /// each time the window opens; absent on relays that don't serve them.
+    #[serde(
+        default,
+        rename = "previewDomain",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub preview_domain: Option<String>,
 }
 
 /// How long the browser sign-in may take before its deep link is refused.
@@ -100,6 +109,8 @@ pub struct RelayInfo {
     pub name: String,
     /// Origin of its Canvas sandbox page, when it has one.
     pub canvas_sandbox: Option<String>,
+    /// Its live preview domain, when it serves live previews.
+    pub preview_domain: Option<String>,
 }
 
 /// `GET /api/relay/info` → the relay's name and sandbox origin, or `None`
@@ -121,7 +132,63 @@ pub fn parse_relay_info(body: &str) -> Option<RelayInfo> {
             .get("canvasSandboxOrigin")
             .and_then(|o| o.as_str())
             .and_then(sandbox_origin),
+        preview_domain: v
+            .get("previewDomain")
+            .and_then(|d| d.as_str())
+            .and_then(preview_domain),
     })
+}
+
+/// A relay's preview domain as a bare lower-case hostname of at least two
+/// labels (`preview.example.net`), as the relay itself requires.
+pub fn preview_domain(raw: &str) -> Option<String> {
+    let labels: Vec<&str> = raw.split('.').collect();
+    let label_ok = |l: &&str| {
+        !l.is_empty()
+            && l.len() <= 63
+            && l.bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+            && !l.starts_with('-')
+            && !l.ends_with('-')
+    };
+    (labels.len() >= 2 && raw.len() <= 253 && labels.iter().all(label_ok)).then(|| raw.to_string())
+}
+
+/// The relay's entry for a live preview, with `external=1`: the web app asks
+/// for this one to open in the default browser ("Open in a new tab").
+const PREVIEW_ENTRY_PATH: &str = "/__codekin/gateway";
+
+/// Whether a frame may load a live preview: `https://<name>.<preview domain>`,
+/// where a name is 20 characters of a–z and 0–9 (relay/preview-tunnel.ts).
+/// Only the relay's ticket lets anyone in, and only its owner. A request to
+/// open one outside Codekin (`external=1` on the entry) is refused here, so
+/// it opens in the default browser instead.
+pub fn preview_frame_allowed(url: &url::Url, preview_domain: Option<&str>) -> bool {
+    let Some(domain) = preview_domain else {
+        return false;
+    };
+    if url.scheme() != "https" || url.port().is_some() {
+        return false;
+    }
+    if !url.username().is_empty() || url.password().is_some() {
+        return false;
+    }
+    let Some(host) = url.host_str() else {
+        return false;
+    };
+    let Some(name) = host
+        .strip_suffix(domain)
+        .and_then(|rest| rest.strip_suffix('.'))
+    else {
+        return false;
+    };
+    let named = name.len() == 20
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit());
+    let external = url.path() == PREVIEW_ENTRY_PATH
+        && url.query_pairs().any(|(k, v)| k == "external" && v == "1");
+    named && !external
 }
 
 /// A relay's Canvas sandbox address as a bare origin: `https://`, or plain
@@ -177,13 +244,15 @@ pub fn location_navigation_allowed(url: &url::Url, origin: &str, sandbox: Option
 /// the webview. `CodekinFrames/1` says the navigation guard lets the Canvas
 /// sandbox frame load; without it the UI doesn't create one, since older
 /// builds refuse it and open it in the default browser.
+/// `CodekinPreviewFrames/1` says the same for live previews on the relay's
+/// preview domain; older builds get them opened in the default browser.
 pub fn user_agent(app_version: &str) -> String {
     #[cfg(target_os = "macos")]
     let platform = "Macintosh; Intel Mac OS X 10_15_7";
     #[cfg(not(target_os = "macos"))]
     let platform = "X11; Linux x86_64";
     format!(
-        "Mozilla/5.0 ({platform}) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15 CodekinFrames/1 CodekinDesktop/{app_version}"
+        "Mozilla/5.0 ({platform}) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15 CodekinFrames/1 CodekinPreviewFrames/1 CodekinDesktop/{app_version}"
     )
 }
 
@@ -346,6 +415,7 @@ mod tests {
             name: "Hosted".into(),
             url: "https://app.codekin.ai".into(),
             canvas_sandbox: None,
+            preview_domain: None,
         }
     }
 
@@ -438,6 +508,7 @@ mod tests {
             Some(RelayInfo {
                 name: name.into(),
                 canvas_sandbox: sandbox.map(String::from),
+                preview_domain: None,
             })
         };
         assert_eq!(
@@ -562,6 +633,57 @@ mod tests {
             o,
             None
         ));
+    }
+
+    #[test]
+    fn relay_info_carries_a_valid_preview_domain_only() {
+        let domain = |body: &str| parse_relay_info(body).and_then(|i| i.preview_domain);
+        assert_eq!(
+            domain(r#"{"app":"codekin-relay","previewDomain":"preview.example.net"}"#).as_deref(),
+            Some("preview.example.net")
+        );
+        for bad in [
+            r#"{"app":"codekin-relay","previewDomain":"Preview.example.net"}"#,
+            r#"{"app":"codekin-relay","previewDomain":"localhost"}"#,
+            r#"{"app":"codekin-relay","previewDomain":"https://preview.example.net"}"#,
+            r#"{"app":"codekin-relay","previewDomain":"*.preview.example.net"}"#,
+            r#"{"app":"codekin-relay","previewDomain":"-a.example.net"}"#,
+            r#"{"app":"codekin-relay","previewDomain":42}"#,
+        ] {
+            assert_eq!(domain(bad), None, "{bad} should be refused");
+        }
+    }
+
+    #[test]
+    fn live_previews_may_load_in_frames_but_open_outside_on_request() {
+        let d = Some("preview.example.net");
+        let name = "abcdefghij0123456789";
+        let ok = |u: &str| preview_frame_allowed(&url(u), d);
+        assert!(ok(&format!(
+            "https://{name}.preview.example.net/__codekin/gateway?t=x&to=%2F"
+        )));
+        assert!(ok(&format!(
+            "https://{name}.preview.example.net/app/page?x=1"
+        )));
+        // Not without a preview domain, not another name shape, host, scheme or port.
+        assert!(!preview_frame_allowed(
+            &url(&format!("https://{name}.preview.example.net/")),
+            None
+        ));
+        assert!(!ok("https://short.preview.example.net/"));
+        assert!(!ok(&format!("https://{name}.evil.example.net/")));
+        assert!(!ok(&format!("https://x.{name}.preview.example.net/")));
+        assert!(!ok("https://preview.example.net/"));
+        assert!(!ok(&format!(
+            "https://{name}.preview.example.net.evil.com/"
+        )));
+        assert!(!ok(&format!("http://{name}.preview.example.net/")));
+        assert!(!ok(&format!("https://{name}.preview.example.net:8443/")));
+        assert!(!ok(&format!("https://u:p@{name}.preview.example.net/")));
+        // "Open in a new tab": refused here, so the app opens it in the browser.
+        assert!(!ok(&format!(
+            "https://{name}.preview.example.net/__codekin/gateway?t=x&external=1"
+        )));
     }
 
     #[test]
@@ -706,6 +828,7 @@ mod tests {
         assert!(ua.contains("AppleWebKit/605.1.15"));
         assert!(ua.ends_with(" CodekinDesktop/0.10.0"));
         assert!(ua.contains(" CodekinFrames/1 "));
+        assert!(ua.contains(" CodekinPreviewFrames/1 "));
     }
 
     #[test]

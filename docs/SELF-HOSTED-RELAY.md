@@ -280,7 +280,8 @@ How it is protected:
 Browsers keep a framed preview's cookies only as `SameSite=None; Secure; Partitioned`, so Codekin
 sets its own that way and rewrites the app's to match. Safari versions without partitioned
 cookies keep them out of frames altogether. Canvas then suggests **Open in a new tab**, which
-works everywhere. The desktop app opens live previews in the default browser.
+works everywhere. The desktop app shows live previews in Canvas too, once it is updated to a version that
+allows the preview domain in its windows. Older versions open them in the default browser.
 
 ## 6. First sign-in and inviting people
 
