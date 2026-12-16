@@ -45,6 +45,8 @@ import { loadAbusePolicy, throttledWorkspaces } from './abuse-signals.js'
 import { createAbuseRouter } from './abuse-routes.js'
 import { ConnectorHub } from './connector-hub.js'
 import { BrowserHub } from './browser-hub.js'
+import { PreviewTunnelHub } from './preview-tunnel-hub.js'
+import { PREVIEW_TUNNEL_PATH, TUNNEL_MAX_FRAME_BYTES } from './preview-tunnel.js'
 import { MAX_PROXY_BODY_BYTES } from './relay-protocol.js'
 import { pruneAuditEvents } from './audit.js'
 import { sweepOrphanMachines } from './pairing.js'
@@ -66,6 +68,8 @@ const refreshAbuseThrottles = () => { usageMeter.setForcedThrottle(throttledWork
 refreshAbuseThrottles()
 const hub = new ConnectorHub(db, { meter: usageMeter, abuse: abusePolicy, onAbuseFlags: refreshAbuseThrottles })
 const browserHub = new BrowserHub(db, hub, { isSessionAlive: sid => store.isAlive(sid), entitlements, meter: usageMeter })
+// Live previews through the relay: connectors dial a separate tunnel for preview bytes.
+const previewTunnels = new PreviewTunnelHub(db, hub, { meter: usageMeter })
 
 const app = express()
 const eventLoopLag = new EventLoopLagMonitor()
@@ -301,6 +305,9 @@ connectorWss.on('connection', socket => { hub.handleConnection(socket); })
 
 const browserWss = new WebSocketServer(wssOptions)
 
+const previewTunnelWss = new WebSocketServer({ noServer: true, maxPayload: TUNNEL_MAX_FRAME_BYTES })
+previewTunnelWss.on('connection', socket => { previewTunnels.handleConnection(socket) })
+
 /**
  * Resolve the express-session user for an upgrade request.
  *
@@ -342,6 +349,12 @@ server.on('upgrade', (req, socket, head) => {
     })
     return
   }
+  if (path === PREVIEW_TUNNEL_PATH) {
+    previewTunnelWss.handleUpgrade(req, socket, head, ws => {
+      previewTunnelWss.emit('connection', ws, req)
+    })
+    return
+  }
   if (path === '/relay/browser') {
     void authenticateUpgrade(req).then(auth => {
       if (!auth) {
@@ -368,6 +381,7 @@ function shutdown() {
   shuttingDown = true
   eventLoopLag.stop()
   browserHub.close()
+  previewTunnels.close()
   hub.close()
   usageMeter.close()
   webhookIngress.close()

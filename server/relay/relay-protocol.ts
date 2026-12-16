@@ -274,6 +274,13 @@ export const INTENTS_FEATURE = 'intents'
  */
 export const ENROLMENT_FEATURE = 'enrolment'
 
+/**
+ * Advertised by connectors that dial a preview tunnel when asked
+ * (preview-tunnel.ts). Protocol support, not a security claim: no version
+ * floor. Without it the relay never routes preview traffic to the machine.
+ */
+export const PREVIEW_GATEWAY_FEATURE = 'preview-gateway'
+
 /** What the hub forwards to the connector: the browser's payload plus who sent it. */
 export interface EnrolRequest {
   principal: RelayPrincipal
