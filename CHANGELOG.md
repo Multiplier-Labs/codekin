@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.15.1] - 2026-12-16
+
+### Added
+- **Live Canvas previews in Codekin pages served over HTTPS.** Set `CANVAS_PREVIEW_PUBLIC_URL` to the HTTPS address of the preview ports, with `{port}` as the first label of the host or as the port: `https://p{port}.preview.example.com` behind a reverse proxy with a wildcard certificate, or `https://box.tailnet.example.ts.net:{port}` with `tailscale serve`. Canvas then frames that address instead of offering only a new tab. The preview is framed by another site there, so Codekin's cookies are `__Host-` cookies with `SameSite=None; Secure; Partitioned` and the app's own cookies are rewritten to that form. The entry URL names the Codekin page that frames it, and only that page may frame the preview or talk to its script. See docs/CANVAS-SPEC.md, "Over https" (#985).
+- **Live Canvas previews through the relay.** On a relay with a preview domain (`RELAY_PREVIEW_DOMAIN`), the owner can choose **Show live** on a running preview in the hosted web app. The page runs in their own browser from `https://<name>.<preview domain>`, with the element picker, console and hot reload working as they do locally.
+  - **Consent.** The first time for a project, Canvas asks for consent and says that whoever runs the relay can see the app's traffic and send its dev server requests while it is shown live. Consent is kept per project on the computer. **Turn off for this project** withdraws it, and `CANVAS_PREVIEW_GATEWAY=off` turns the feature off on a computer.
+  - **Owner only.** Only the computer's owner can open its previews, through one-time tickets. Signing out of the relay ends access. Other sites and other previews can't send a preview requests with the owner's cookie.
+  - **Separate connection.** Preview traffic travels on a second connection the connector opens only while previews are in use, so it never holds up chat. It counts toward the workspace's relayed bytes.
+  - **Setup.** A wildcard DNS record and certificate for the preview domain, `nginx/preview.example`, and `frame-src` in the web app's security headers. See docs/SELF-HOSTED-RELAY.md, "Live previews through the relay" (#983, #984, #986).
+- **The desktop app shows live previews in Canvas.** Its windows now accept frames from the relay's preview domain, and only from preview addresses. **Open in a new tab** still opens the default browser. Older desktop builds keep opening live previews in the browser (#987).
+- Hosted prompt events in product analytics also record the agent, whether the prompt started a new session, and whether attachments were actually sent. See docs/ANALYTICS.md (#981).
+
+### Changed
+- In the hosted web app, a preview that isn't shown live asks the computer for its status only. Codekin no longer starts a local preview proxy that the hosted app can't reach, and the connector removes the proxy's port, key and public address from preview state before it crosses the relay. The agent is told when the user can pick elements in a preview (#982).
+
 ## [0.15.0] - 2026-12-14
 
 ### Added
