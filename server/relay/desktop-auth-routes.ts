@@ -70,8 +70,8 @@ export function createDesktopAuthRouter({ db, config, store, disconnectSession }
   const version = codekinPackageVersion()
 
   // Constant apart from configuration; nothing about who is asking. The
-  // desktop app lets its location window load canvasSandboxOrigin, the only
-  // other origin the web app frames.
+  // desktop app lets its location window load canvasSandboxOrigin, and
+  // frames on previewDomain, the only other origins the web app frames.
   router.get('/api/relay/info', (_req, res) => {
     res.set('Cache-Control', 'no-store')
     res.json({
@@ -79,6 +79,8 @@ export function createDesktopAuthRouter({ db, config, store, disconnectSession }
       version,
       name: config.name ?? new URL(config.publicUrl).host,
       ...(config.canvasSandboxOrigin ? { canvasSandboxOrigin: config.canvasSandboxOrigin } : {}),
+      // Live previews are framed from `https://<name>.<previewDomain>`.
+      ...(config.previewDomain ? { previewDomain: config.previewDomain } : {}),
     })
   })
 

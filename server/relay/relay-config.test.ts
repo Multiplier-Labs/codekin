@@ -1,6 +1,6 @@
 /** The public access-request link is shown on the sign-in page, so only safe schemes pass. */
 import { describe, it, expect, vi } from 'vitest'
-import { parseAccessRequestUrl, parseAnalyticsUrl, parseCanvasSandboxOrigin } from './relay-config.js'
+import { parseAccessRequestUrl, parseAnalyticsUrl, parseCanvasSandboxOrigin, parsePreviewDomain } from './relay-config.js'
 
 describe('parseAccessRequestUrl', () => {
   it('accepts https and mailto', () => {
@@ -69,5 +69,30 @@ describe('parseAnalyticsUrl', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     expect(parseAnalyticsUrl(raw)).toBeUndefined()
     warn.mockRestore()
+  })
+})
+
+describe('parsePreviewDomain', () => {
+  const app = 'https://codekin.example.com'
+
+  it('keeps a bare lower-case hostname', () => {
+    expect(parsePreviewDomain(' Preview.Example.NET. ', app)).toBe('preview.example.net')
+    expect(parsePreviewDomain('previews.example.com', app)).toBe('previews.example.com')
+  })
+
+  it('refuses URLs, single labels, the app\'s host and its parents', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      for (const bad of ['https://preview.example.net', 'preview.example.net:443', 'localhost', '*.preview.example.net', 'codekin.example.com', 'example.com']) {
+        expect(parsePreviewDomain(bad, app)).toBeUndefined()
+      }
+      expect(warn).toHaveBeenCalled()
+    } finally {
+      warn.mockRestore()
+    }
+  })
+
+  it('treats empty as unset', () => {
+    expect(parsePreviewDomain('', app)).toBeUndefined()
   })
 })

@@ -46,6 +46,8 @@ import { createAbuseRouter } from './abuse-routes.js'
 import { ConnectorHub } from './connector-hub.js'
 import { BrowserHub } from './browser-hub.js'
 import { PreviewTunnelHub } from './preview-tunnel-hub.js'
+import { PreviewGateway } from './preview-gateway.js'
+import { createPreviewGatewayRouter } from './preview-gateway-routes.js'
 import { PREVIEW_TUNNEL_PATH, TUNNEL_MAX_FRAME_BYTES } from './preview-tunnel.js'
 import { MAX_PROXY_BODY_BYTES } from './relay-protocol.js'
 import { pruneAuditEvents } from './audit.js'
@@ -70,6 +72,18 @@ const hub = new ConnectorHub(db, { meter: usageMeter, abuse: abusePolicy, onAbus
 const browserHub = new BrowserHub(db, hub, { isSessionAlive: sid => store.isAlive(sid), entitlements, meter: usageMeter })
 // Live previews through the relay: connectors dial a separate tunnel for preview bytes.
 const previewTunnels = new PreviewTunnelHub(db, hub, { meter: usageMeter })
+// …served on `<name>.<RELAY_PREVIEW_DOMAIN>` by a listener of their own (below).
+const previewGateway = config.previewDomain
+  ? new PreviewGateway({
+      db,
+      previewDomain: config.previewDomain,
+      publicUrl: config.publicUrl,
+      sessionSecret: config.sessionSecret,
+      openStream: (machineId, name) => previewTunnels.openStream(machineId, name),
+      previewRefusal: machineId => hub.previewRefusal(machineId),
+      isSessionAlive: sid => store.isAlive(sid),
+    })
+  : null
 
 const app = express()
 const eventLoopLag = new EventLoopLagMonitor()
@@ -177,6 +191,8 @@ app.use('/api/me/preferences', ipRateLimiter(60, 60_000))
 app.use('/api/workspaces', ipRateLimiter(120, 60_000))
 // Unauthenticated invitation lookups: holding a link is the only credential.
 app.use('/api/invitations', ipRateLimiter(20, 60_000))
+// One ticket per preview load or reload.
+app.use('/api/previews', ipRateLimiter(240, 60_000))
 
 // Cookie-authenticated REST mutations must come from the app itself.
 // SameSite=Lax alone still admits sibling subdomains of the site.
@@ -241,6 +257,7 @@ const disconnectUserExcept = (userId: string, reason: string, exceptSessionId?: 
 }
 app.use(createMfaRouter({ db, config, store, disconnectUser: disconnectUserExcept, limiter: mfaLimiter }))
 app.use(createWebauthnRouter(db, config, { store, disconnectUser: disconnectUserExcept, limiter: mfaLimiter }))
+app.use(createPreviewGatewayRouter(db, config, previewGateway))
 
 app.use((_req, res) => {
   res.status(404).json({ error: 'Not found' })
@@ -375,6 +392,19 @@ server.listen(config.port, '127.0.0.1', () => {
   console.log(`[relay] Control plane listening on 127.0.0.1:${config.port} (${config.publicUrl})`)
 })
 
+// Live previews: `https://<name>.<RELAY_PREVIEW_DOMAIN>`, behind the reverse
+// proxy's wildcard server block. Not the control plane's app: no session,
+// JSON parser or relay headers; the gateway sets its own.
+const previewServer = previewGateway
+  ? createServer((req, res) => { previewGateway.handleRequest(req, res) })
+  : null
+if (previewServer && previewGateway) {
+  previewServer.on('upgrade', (req, socket, head) => { previewGateway.handleUpgrade(req, socket, head) })
+  previewServer.listen(config.previewPort, '127.0.0.1', () => {
+    console.log(`[relay] Preview listener on 127.0.0.1:${config.previewPort} (*.${config.previewDomain})`)
+  })
+}
+
 function shutdown() {
   console.log('[relay] Shutting down')
   // Report not ready first, so a probe stops sending traffic here.
@@ -387,6 +417,8 @@ function shutdown() {
   webhookIngress.close()
   // Queued analytics events get one second to leave; the fallback below still bounds the exit.
   const analyticsFlushed = analytics?.close() ?? Promise.resolve()
+  previewServer?.close()
+  previewServer?.closeAllConnections()
   server.close(() => {
     store.close()
     db.close()

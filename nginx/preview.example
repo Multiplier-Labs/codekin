@@ -1,0 +1,57 @@
+# Live Canvas previews through the relay: nginx example.
+#
+# Each preview a developer opens through the relay gets its own address,
+# https://<name>.PREVIEW_DOMAIN, served by the relay's preview listener
+# (RELAY_PREVIEW_PORT, default RELAY_PORT + 1) and carried to the developer's
+# machine through the connector. Only the machine's owner gets in: the relay
+# checks a cookie it sets from a one-time ticket the web app asks for.
+#
+# Replace PREVIEW_DOMAIN with the preview domain, e.g. preview.example.net.
+# Prefer a different registrable domain from the web app's, as for the
+# Canvas sandbox: previews run code from developers' machines. On a relay
+# with more than one user, consider adding PREVIEW_DOMAIN to the Public
+# Suffix List (https://publicsuffix.org/), so browsers keep each preview's
+# cookies apart from its siblings'.
+#
+# Needs:
+# - DNS: a wildcard record, *.PREVIEW_DOMAIN, pointing at this server.
+# - TLS: a wildcard certificate for *.PREVIEW_DOMAIN. Let's Encrypt issues
+#   wildcards only through the DNS-01 challenge, e.g.
+#   certbot certonly --manual --preferred-challenges dns -d '*.PREVIEW_DOMAIN'
+#   (or a certbot DNS plugin for your DNS provider, which can renew on its own).
+# - The relay: RELAY_PREVIEW_DOMAIN=PREVIEW_DOMAIN, and RELAY_PREVIEW_PORT if
+#   32361 is taken.
+
+server {
+    listen 443 ssl;
+    server_name *.PREVIEW_DOMAIN;
+
+    ssl_certificate     /etc/letsencrypt/live/PREVIEW_DOMAIN/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/PREVIEW_DOMAIN/privkey.pem;
+
+    # The relay sets the security headers on every response (framing limited
+    # to the web app, noindex); nginx adds nothing that would conflict.
+    location / {
+        proxy_pass http://127.0.0.1:32361;
+        proxy_http_version 1.1;
+        # Dev servers keep a WebSocket open for hot reload.
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+        proxy_set_header Host $host;
+        # Stream responses and uploads as they come, not buffered.
+        proxy_buffering off;
+        proxy_request_buffering off;
+        client_max_body_size 100m;
+        proxy_read_timeout 3600;
+        proxy_send_timeout 3600;
+    }
+}
+
+server {
+    listen 80;
+    server_name *.PREVIEW_DOMAIN;
+    return 301 https://$host$request_uri;
+}
+
+# Needed once per nginx (http block), if not already defined:
+# map $http_upgrade $connection_upgrade { default upgrade; '' close; }
