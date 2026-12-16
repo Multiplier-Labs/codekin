@@ -345,10 +345,11 @@ function withoutPreviewEntry(frame: string): string {
   const msg = parseFrame(frame) as (LocalFrame & { preview?: unknown }) | null
   if (msg?.type !== 'preview_state' || typeof msg.preview !== 'object' || msg.preview === null) return frame
   const preview = msg.preview as Record<string, unknown>
-  if (!('entry' in preview) && !('proxyPort' in preview)) return frame
+  if (!('entry' in preview) && !('proxyPort' in preview) && !('publicOrigin' in preview)) return frame
   const rest = { ...preview }
   delete rest.entry
   delete rest.proxyPort
+  delete rest.publicOrigin
   return JSON.stringify({ ...msg, preview: rest })
 }
 

@@ -72,10 +72,15 @@ export function previewOrigin(proxyPort: number, location: { hostname: string })
   return `http://${host}:${proxyPort}`
 }
 
-/** The entry URL (it admits the frame) opening `path` instead of the item's own. */
-export function entryUrl(origin: string, entry: string, path?: string): string {
+/**
+ * The entry URL (it admits the frame) opening `path` instead of the item's
+ * own. `parent` names the Codekin page framing it: only that page may frame
+ * the preview and talk to its script.
+ */
+export function entryUrl(origin: string, entry: string, path?: string, parent?: string): string {
   const u = new URL(entry, origin)
   if (path) u.searchParams.set('to', path.startsWith('/') && !path.startsWith('//') ? path : `/${path.replace(/^\/+/, '')}`)
+  if (parent) u.searchParams.set('parent', parent)
   return u.toString()
 }
 

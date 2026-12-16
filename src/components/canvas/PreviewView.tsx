@@ -71,8 +71,10 @@ export function PreviewView({ item, content, preview, onAttach, isMobile }: Prop
   const joinGeneration = preview.generation
   useEffect(() => { openPreview(item.id, !HOSTED) }, [item.id, content, openPreview, joinGeneration])
 
-  const origin = state?.proxyPort ? previewOrigin(state.proxyPort, window.location) : null
-  const mixed = window.location.protocol === 'https:'
+  // Over https the proxy's own http origin can't be framed; its public https address can.
+  const secure = window.location.protocol === 'https:'
+  const origin = state?.proxyPort ? (secure && state.publicOrigin ? state.publicOrigin : previewOrigin(state.proxyPort, window.location)) : null
+  const mixed = secure && !state?.publicOrigin
   const running = state?.status === 'running'
   const showFrame = !HOSTED && !mixed && running && !!origin && !!state.entry
 
@@ -107,7 +109,7 @@ export function PreviewView({ item, content, preview, onAttach, isMobile }: Prop
     setConsoleEntries([])
   }, [frameKey])
 
-  const src = showFrame && origin && state.entry ? entryUrl(origin, state.entry, loadPath) : null
+  const src = showFrame && origin && state.entry ? entryUrl(origin, state.entry, loadPath, window.location.origin) : null
 
   const post = useCallback((msg: ToPreview) => {
     if (origin) frameRef.current?.contentWindow?.postMessage(msg, origin)
@@ -171,6 +173,7 @@ export function PreviewView({ item, content, preview, onAttach, isMobile }: Prop
     setGeneration(g => g + 1)
   }
   const openInTab = () => {
+    // A tab of its own: no parent to bind it to.
     if (origin && state?.entry) window.open(entryUrl(origin, state.entry, current?.path ?? loadPath), '_blank', 'noopener,noreferrer')
   }
 
@@ -202,7 +205,9 @@ export function PreviewView({ item, content, preview, onAttach, isMobile }: Prop
     || state?.notice
     || (running ? state.error : undefined)
     || (showFrame && loadedUnconnected
-      ? 'This page didn\'t connect to Codekin (it may block added scripts), so the picker, console and back/forward are off. If it stays blank, this browser may not reach the preview port.'
+      ? (secure && state?.publicOrigin
+        ? 'This page didn\'t connect to Codekin, so the picker, console and back/forward are off. If it shows "Open this preview", this browser keeps cookies out of pages inside Codekin (Safari does): open it in a new tab instead.'
+        : 'This page didn\'t connect to Codekin (it may block added scripts), so the picker, console and back/forward are off. If it stays blank, this browser may not reach the preview port.')
       : undefined)
 
   return (

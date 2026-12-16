@@ -34,8 +34,46 @@ export interface PreviewSettings {
   host: string
   /** Target ports a preview may not show: Codekin's own, the sandbox's, the proxies'. */
   denied: Set<number>
-  /** Codekin's own port: the only parent page the preview script answers. */
+  /** Codekin's own port: the parent page the preview script answers when the entry names none. */
   codekinPort?: number
+  /**
+   * CANVAS_PREVIEW_PUBLIC_URL: the HTTPS address each proxy port is also
+   * reachable at, with `{port}` in it (e.g. https://p{port}.preview.example.com),
+   * so a Codekin page served over HTTPS can frame previews.
+   */
+  publicUrl?: string
+}
+
+/**
+ * CANVAS_PREVIEW_PUBLIC_URL: an https:// template with `{port}` exactly once,
+ * as the whole first label of the host (`p{port}.preview.example.com` is a
+ * label containing it) or as the port (`box.tailnet.ts.net:{port}`).
+ * Anything else is ignored with a warning.
+ */
+export function parsePreviewPublicUrl(raw: string | undefined): string | undefined {
+  const value = raw?.trim()
+  if (!value) return undefined
+  const ok = (() => {
+    if (value.split('{port}').length !== 2) return false
+    const m = /^https:\/\/([^/:]+)(?::([^/]+))?\/?$/.exec(value)
+    if (!m) return false
+    const [, host, port] = m
+    const labels = host.split('.')
+    const inHost = labels[0].includes('{port}') && !labels.slice(1).some(l => l.includes('{port}')) && labels.length >= 3
+    const inPort = port === '{port}' && !host.includes('{port}')
+    if (!inHost && !inPort) return false
+    try { new URL(value.replace('{port}', inPort ? '443' : '1')); return true } catch { return false }
+  })()
+  if (!ok) {
+    console.warn(`[preview] Ignoring CANVAS_PREVIEW_PUBLIC_URL: use https://p{port}.preview.example.com or https://host.example.com:{port} (got ${value})`)
+    return undefined
+  }
+  return value.replace(/\/$/, '')
+}
+
+/** A proxy port's public HTTPS origin, when CANVAS_PREVIEW_PUBLIC_URL is set. */
+export function publicOriginFor(settings: Pick<PreviewSettings, 'publicUrl'>, port: number): string | undefined {
+  return settings.publicUrl ? new URL(settings.publicUrl.replace('{port}', String(port))).origin : undefined
 }
 
 /**
@@ -60,12 +98,22 @@ export function previewSettings(codekinPort: number, sandboxPort: number | null,
   } else {
     for (let p = codekinPort + 10; p < codekinPort + 20 && p <= 65535; p++) ports.push(p)
   }
-  return { ports, host, denied: new Set([codekinPort, ...(sandboxPort ? [sandboxPort] : []), ...ports]), codekinPort }
+  const publicUrl = parsePreviewPublicUrl(env.CANVAS_PREVIEW_PUBLIC_URL)
+  return { ports, host, denied: new Set([codekinPort, ...(sandboxPort ? [sandboxPort] : []), ...ports]), codekinPort, ...(publicUrl ? { publicUrl } : {}) }
 }
 
-/** frame-src entries for Codekin's pages: the preview ports on any host (the browser may reach Codekin by any name). */
+/**
+ * frame-src entries for Codekin's pages: the preview ports on any host (the
+ * browser may reach Codekin by any name), and their public HTTPS addresses.
+ */
 export function previewFrameSrc(settings: PreviewSettings): string | null {
-  return settings.ports.length ? settings.ports.map(p => `http://*:${p}`).join(' ') : null
+  if (!settings.ports.length) return null
+  const local = settings.ports.map(p => `http://*:${p}`)
+  if (!settings.publicUrl) return local.join(' ')
+  // {port} is the first host label or the port: a wildcard in that place.
+  const u = settings.publicUrl
+  const pattern = /:\{port\}$/.test(u) ? u.replace('{port}', '*') : u.replace(/^https:\/\/[^.]+/, 'https://*')
+  return [...local, pattern].join(' ')
 }
 
 /** Whether something accepts connections on a local port (IPv4 or IPv6 loopback). */
@@ -455,6 +503,7 @@ export class PreviewManager {
       targetPort: e.targetPort,
       managed: e.managed && !!e.proc,
       ...(e.proxy ? { proxyPort: e.proxy.port, entry: `${PREVIEW_ENTRY_PATH}?k=${e.proxy.key}&to=${encodeURIComponent(e.path)}` } : {}),
+      ...(e.proxy && this.settings.publicUrl ? { publicOrigin: publicOriginFor(this.settings, e.proxy.port) } : {}),
       ...(e.config ? { config: e.config } : {}),
       ...(e.command ? { command: e.command } : {}),
       ...(e.exitCode !== undefined ? { exitCode: e.exitCode } : {}),
@@ -492,9 +541,11 @@ export class PreviewManager {
       if (!holder) { holder = randomBytes(16).toString('base64url'); this.holderIds.set(k, holder) }
       for (const port of order) {
         const proxyKey = randomBytes(24).toString('base64url')
+        const publicOrigin = publicOriginFor(this.settings, port)
         const server = createPreviewProxy({
           targetPort: entry.targetPort, key: proxyKey, cookieName: `${PREVIEW_COOKIE_PREFIX}${port}`, holder,
           ...(this.settings.codekinPort ? { hostPorts: [this.settings.codekinPort] } : {}),
+          ...(publicOrigin ? { publicOrigin } : {}),
         })
         if (await listen(server, port, this.settings.host)) {
           entry.proxy = { server, port, key: proxyKey }

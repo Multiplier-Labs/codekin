@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import http from 'http'
 import net from 'net'
 import type { AddressInfo } from 'net'
-import { createPreviewProxy, downstreamHeaders, injectScript, PREVIEW_ENTRY_PATH, PREVIEW_SCRIPT_PATH, previewClientScript, rewriteLocation, safePath } from './preview-proxy.js'
+import { createPreviewProxy, downstreamHeaders, framedCookie, injectScript, parentOrigin, PREVIEW_ENTRY_PATH, PREVIEW_SCRIPT_PATH, previewClientScript, rewriteLocation, safePath } from './preview-proxy.js'
 
 const listen = (server: http.Server) => new Promise<number>((resolve) => {
   server.listen(0, '127.0.0.1', () => { resolve((server.address() as AddressInfo).port) })
@@ -50,6 +50,22 @@ describe('preview proxy helpers', () => {
     expect(out.connection).toBeUndefined()
     expect(out['content-security-policy']).toEqual(["default-src 'self'"])
     expect(out['set-cookie']).toEqual(['sid=1; Path=/'])
+  })
+
+  it('over HTTPS, makes app cookies usable in a cross-site frame and limits framing to the parent', () => {
+    const out = downstreamHeaders({
+      'content-security-policy': "default-src 'self'; frame-ancestors 'none'",
+      'set-cookie': ['sid=1; Domain=localhost; Path=/; SameSite=Lax', '__Host-codekin_preview_4000=forged; Path=/; Secure'],
+    }, 5173, { secure: true, parent: 'https://codekin.example.com' })
+    expect(out['set-cookie']).toEqual(['sid=1; Path=/; Secure; SameSite=None; Partitioned'])
+    expect(out['content-security-policy']).toEqual(["default-src 'self'", 'frame-ancestors https://codekin.example.com'])
+    expect(framedCookie('a=1; Secure; Partitioned; SameSite=Strict')).toBe('a=1; Secure; SameSite=None; Partitioned')
+  })
+
+  it('accepts only a bare http(s) origin as the parent', () => {
+    expect(parentOrigin('https://codekin.example.com')).toBe('https://codekin.example.com')
+    expect(parentOrigin('http://localhost:32352')).toBe('http://localhost:32352')
+    for (const bad of ['https://codekin.example.com/', 'javascript:alert(1)', 'https://a.example.com/x', null, '']) expect(parentOrigin(bad)).toBeNull()
   })
 
   it('adds the script early in <head>', () => {
@@ -106,6 +122,43 @@ describe('createPreviewProxy', () => {
     expect(entry.headers.location).toBe('/settings')
     expect(entry.headers['set-cookie']?.[0]).toMatch(new RegExp(`^codekin_preview_${proxyPort}=${key}; Path=/; HttpOnly; SameSite=Lax`))
     expect(seen).toHaveLength(0)
+  })
+
+  it('serves its public HTTPS address with cross-site cookies, bound to the page that framed it', async () => {
+    const publicOrigin = 'https://p1.preview.example.com'
+    const secureProxy = createPreviewProxy({ targetPort: upstreamPort, key, cookieName: 'codekin_preview_p1', holder: 'h1', targetHosts: ['127.0.0.1'], hostPorts: [32352], publicOrigin })
+    const port = await listen(secureProxy)
+    try {
+      const onPublic = { host: 'p1.preview.example.com' }
+      const parent = 'https://codekin.example.com'
+      const entry = await request(port, `${PREVIEW_ENTRY_PATH}?k=${key}&to=%2F&parent=${encodeURIComponent(parent)}`, onPublic)
+      expect(entry.status).toBe(302)
+      const set = entry.headers['set-cookie'] ?? []
+      expect(set[0]).toBe(`__Host-codekin_preview_p1=${key}; Path=/; Secure; HttpOnly; SameSite=None; Partitioned`)
+      expect(set[2]).toBe(`__Host-codekin_preview_p1_parent=${encodeURIComponent(parent)}; Path=/; Secure; HttpOnly; SameSite=None; Partitioned`)
+      const jar = set.map(c => c.split(';')[0]).join('; ')
+
+      const page = await request(port, '/', { ...onPublic, cookie: `${jar}; app=1`, origin: publicOrigin, referer: `${publicOrigin}/a` })
+      expect(page.status).toBe(200)
+      expect(page.headers['content-security-policy']).toBe(`frame-ancestors ${parent}`)
+      const forwarded = seen.at(-1)!
+      expect(forwarded.origin).toBe(`http://localhost:${upstreamPort}`)
+      expect(forwarded.referer).toBe(`http://localhost:${upstreamPort}/a`)
+      expect(forwarded.cookie).toBe('app=1')
+
+      // The script answers only the page named at entry.
+      const script = await request(port, PREVIEW_SCRIPT_PATH, { ...onPublic, cookie: jar })
+      expect(script.body).toMatch(/\)\(\[32352\], \["https:\/\/codekin\.example\.com"\], true\);$/)
+      const noParent = await request(port, PREVIEW_SCRIPT_PATH, { ...onPublic, cookie: set[0].split(';')[0] })
+      expect(noParent.body).toMatch(/\)\(\[32352\], \[\], true\);$/)
+
+      // The same port reached over plain HTTP keeps the Lax cookies.
+      const local = await request(port, `${PREVIEW_ENTRY_PATH}?k=${key}&to=%2F`)
+      expect(local.headers['set-cookie']?.[0]).toBe(`codekin_preview_p1=${key}; Path=/; HttpOnly; SameSite=Lax`)
+    } finally {
+      secureProxy.closeAllConnections()
+      secureProxy.close()
+    }
   })
 
   it('forwards as the dev server\'s own host, and adds the script to HTML', async () => {
@@ -281,7 +334,8 @@ describe('createPreviewProxy host fallback and site data', () => {
 })
 
 describe('preview script', () => {
-  it('names the Codekin port it answers', () => {
-    expect(previewClientScript([32352])).toMatch(/\)\(\[32352\]\);$/)
+  it('names the Codekin port or page it answers', () => {
+    expect(previewClientScript([32352])).toMatch(/\)\(\[32352\], \[\], false\);$/)
+    expect(previewClientScript([32352], ['https://codekin.example.com'], true)).toMatch(/\)\(\[32352\], \["https:\/\/codekin\.example\.com"\], true\);$/)
   })
 })

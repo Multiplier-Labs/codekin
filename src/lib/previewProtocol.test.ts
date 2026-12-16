@@ -36,6 +36,7 @@ describe('preview URLs', () => {
     const entry = '/__codekin/enter?k=abc&to=%2F'
     expect(entryUrl('http://localhost:1', entry)).toBe('http://localhost:1/__codekin/enter?k=abc&to=%2F')
     expect(entryUrl('http://localhost:1', entry, '/settings?tab=2')).toBe('http://localhost:1/__codekin/enter?k=abc&to=%2Fsettings%3Ftab%3D2')
+    expect(entryUrl('https://p1.preview.example.com', entry, '/', 'https://codekin.example.com')).toBe('https://p1.preview.example.com/__codekin/enter?k=abc&to=%2F&parent=https%3A%2F%2Fcodekin.example.com')
     expect(entryUrl('http://localhost:1', entry, '//evil.example.com')).toContain('to=%2Fevil.example.com')
   })
 })
