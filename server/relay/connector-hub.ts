@@ -17,6 +17,7 @@ import { verifyMachineCredential } from './pairing.js'
 import {
   ENROLMENT_FEATURE,
   envelope,
+  PREVIEW_GATEWAY_FEATURE,
   PROXY_REQUEST_TIMEOUT_MS,
   RELAY_ERROR,
   STREAM_CLOSE,
@@ -181,6 +182,7 @@ export class ConnectorHub {
   private channelListeners = new Map<string, ChannelListener>()
   /** Per-machine frame budget, so one connector cannot flood the hub. */
   private frameLimiter = new RateLimiter(MACHINE_FRAME_LIMIT)
+  private goneListeners = new Set<(machineId: string) => void>()
   private idleTimer: ReturnType<typeof setInterval>
 
   private readonly floors: ConnectorFloors
@@ -316,6 +318,7 @@ export class ConnectorHub {
         this.machines.delete(machineId)
         this.failPending(machine, 'connector disconnected')
         this.setStatus(machineId, 'offline')
+        this.notifyGone(machineId)
         recordAuditEvent(this.db, { kind: 'machine_disconnected', machineId })
       }
     })
@@ -666,6 +669,7 @@ export class ConnectorHub {
       existing.socket.close(CLOSE_REPLACED, 'replaced by new connection')
       this.machines.delete(machineId)
       this.failPending(existing, 'connector reconnected')
+      this.notifyGone(machineId)
     }
 
     const now = Date.now()
@@ -830,7 +834,52 @@ export class ConnectorHub {
     // row offline here in case it outlives the connection.
     this.setStatus(machineId, 'offline')
     machine.socket.close(CLOSE_AUTH_FAILED, reason)
+    this.notifyGone(machineId)
     recordAuditEvent(this.db, { kind: 'machine_disconnected', machineId, metadata: { reason } })
+  }
+
+  // --- Live previews through the relay (preview-tunnel-hub.ts) ---
+
+  /**
+   * Why this machine can't carry preview traffic now, or null. The same gates
+   * as a session channel (offline, outdated, unconfirmed devices), plus the
+   * connector's support for preview tunnels.
+   */
+  previewRefusal(machineId: string): RelayError | null {
+    const machine = this.machines.get(machineId)
+    if (!machine) return { code: RELAY_ERROR.machineOffline, message: 'Machine is not connected' }
+    if (machine.updateRequired) return updateRequiredError(machine.updateRequired)
+    const unconfirmed = this.confirmedDevicesRefusal(machine)
+    if (unconfirmed) return unconfirmed.error
+    if (!machine.features.includes(PREVIEW_GATEWAY_FEATURE)) {
+      return { code: RELAY_ERROR.connectorUpdateRequired, message: 'Update Codekin on this computer to show live previews through the relay' }
+    }
+    return null
+  }
+
+  /** The workspace a connected machine's traffic is metered to. */
+  workspaceOf(machineId: string): string | null {
+    return this.machines.get(machineId)?.workspaceId ?? null
+  }
+
+  /** Ask a connected machine's connector to dial its preview tunnel. False when it can't be asked. */
+  requestPreviewTunnel(machineId: string): boolean {
+    const machine = this.machines.get(machineId)
+    if (!machine || machine.socket.readyState !== machine.socket.OPEN || this.previewRefusal(machineId)) return false
+    machine.socket.send(JSON.stringify(envelope('event', { previewTunnel: 'open' })))
+    return true
+  }
+
+  /** Called whenever a machine's connection ends or is replaced. Returns an unsubscribe function. */
+  onMachineGone(listener: (machineId: string) => void): () => void {
+    this.goneListeners.add(listener)
+    return () => { this.goneListeners.delete(listener) }
+  }
+
+  private notifyGone(machineId: string): void {
+    for (const listener of this.goneListeners) {
+      try { listener(machineId) } catch (err) { console.error('[relay] machine-gone listener failed', err) }
+    }
   }
 
   /** Add one frame to a machine's abuse-signal window (no-op without a policy). */
@@ -887,6 +936,7 @@ export class ConnectorHub {
     for (const machine of this.machines.values()) {
       this.failPending(machine, 'relay shutting down')
       machine.socket.close(1001, 'server shutting down')
+      this.notifyGone(machine.machineId)
     }
     this.machines.clear()
     for (const id of this.traffic.keys()) this.abuse?.forget?.(id)

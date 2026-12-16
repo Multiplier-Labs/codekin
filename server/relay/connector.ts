@@ -7,7 +7,7 @@
 
 import WebSocket from 'ws'
 import { asProxyRequest, asStreamClose, asStreamData, asStreamOpen, isRecord } from './connector-frames.js'
-import { ENROLMENT_FEATURE, envelope, INTENTS_FEATURE, isEnrolRequestKind, MAX_PROXY_BODY_BYTES, parseEnvelope, RELAY_ERROR, STREAM_CLOSE } from './relay-protocol.js'
+import { ENROLMENT_FEATURE, envelope, INTENTS_FEATURE, isEnrolRequestKind, MAX_PROXY_BODY_BYTES, parseEnvelope, PREVIEW_GATEWAY_FEATURE, RELAY_ERROR, STREAM_CLOSE } from './relay-protocol.js'
 import type {
   ConnectorHello,
   EnrolRequest,
@@ -30,6 +30,8 @@ import type { MachineEnrolment } from './enrolment.js'
 import { TrustStoreError } from './trust-store.js'
 import type { IntentDecision, IntentVerifier } from './intent-verify.js'
 import { describeIntentRefusal } from './connector-stream.js'
+import { localPreviewLookup, PreviewTunnelClient } from './connector-preview.js'
+import type { PreviewLookup } from './connector-preview.js'
 
 /**
  * The channel policy for a principal. A grantee acts on what the relay says
@@ -123,6 +125,13 @@ export interface ConnectorOptions {
   /** Checks signed intents on everything the relay delivers (intent-verify.ts). */
   intents?: Pick<IntentVerifier, 'checkRequest' | 'checkChannelOpen' | 'checkFrame'>
     & Partial<Pick<IntentVerifier, 'setRequirePasskey' | 'effectivePrincipal' | 'grantsVersion' | 'policy' | 'ownerChannelEnded'>>
+  /**
+   * Live previews through the relay (connector-preview.ts): dial the preview
+   * tunnel when the relay asks. On unless false.
+   */
+  previewGateway?: boolean
+  /** Which local port serves a preview name; asks the local server by default (tests replace it). */
+  previewLookup?: PreviewLookup
 }
 
 export type ConnectorStatus =
@@ -172,10 +181,17 @@ export class RelayConnector {
   private localTarget: LocalServerTarget
   private channels = new Map<string, StreamChannel>()
   private webhookGuard: WebhookReplayGuard
+  private previewTunnel: PreviewTunnelClient | null
 
   constructor(private opts: ConnectorOptions) {
     this.localTarget = opts.localTarget ?? resolveLocalTarget()
     this.webhookGuard = opts.webhookGuard ?? new WebhookReplayGuard()
+    this.previewTunnel = opts.previewGateway === false ? null : new PreviewTunnelClient({
+      relayUrl: opts.relayUrl,
+      machineId: opts.machineId,
+      machineSecret: opts.machineSecret,
+      lookup: opts.previewLookup ?? localPreviewLookup(this.localTarget, opts.fetchImpl),
+    })
   }
 
   start(): void {
@@ -187,6 +203,7 @@ export class RelayConnector {
     this.stopped = true
     this.clearTimers()
     this.closeAllChannels('connector stopped')
+    this.previewTunnel?.close()
     this.ws?.close(1000, 'connector stopped')
     this.ws = null
     this.opts.onStatus?.('stopped')
@@ -222,6 +239,7 @@ export class RelayConnector {
           features: [
             ...(this.opts.enrolment ? [ENROLMENT_FEATURE] : []),
             ...(this.opts.intents ? [INTENTS_FEATURE] : []),
+            ...(this.previewTunnel ? [PREVIEW_GATEWAY_FEATURE] : []),
           ],
         },
         ...(this.opts.identityKey ? { identityKey: this.opts.identityKey } : {}),
@@ -320,6 +338,11 @@ export class RelayConnector {
     } else if (msg.kind === 'stream_close') {
       this.closeChannel(typeof msg.channelId === 'string' ? msg.channelId : undefined, msg.payload)
     } else if (msg.kind === 'event' && !msg.channelId) {
+      // The relay has preview traffic for this machine: dial the preview tunnel.
+      if (isRecord(msg.payload) && msg.payload.previewTunnel === 'open') {
+        if (ws === this.ackedSocket && !this.updateRequired) this.previewTunnel?.ensure()
+        return
+      }
       // A workspace policy change while connected (connector-hub announceWorkspacePolicy).
       const policy = (isRecord(msg.payload) ? msg.payload : {}) as { requirePasskeyStepUp?: unknown; unconfirmed?: unknown }
       if (typeof policy.requirePasskeyStepUp === 'boolean') this.opts.intents?.setRequirePasskey?.(policy.requirePasskeyStepUp)
@@ -343,6 +366,8 @@ export class RelayConnector {
     // Local sockets outlive nothing: without the relay there is no browser
     // on the other end, and a stale session would keep the CLI busy.
     this.closeAllChannels('relay disconnected')
+    // The relay drops the preview tunnel with the control connection too.
+    this.previewTunnel?.close()
     if (code === CLOSE_AUTH_FAILED) {
       // Credential rejected — retrying would loop forever on a revoked machine
       this.opts.onStatus?.('auth_failed', reason.toString() || 'credential rejected')
