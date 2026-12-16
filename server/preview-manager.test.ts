@@ -217,6 +217,27 @@ describe('PreviewManager', () => {
     }
   })
 
+  it('follows the status without a proxy for a viewer that can\'t frame one', async () => {
+    items.set('agent-1', { item: { id: 'agent-1' } as CanvasItem, target: { port: devPort, path: '/' } })
+    expect(await manager.open('s1', 'agent-1', { live: false })).toBeNull()
+    expect(last()).toMatchObject({ status: 'stopped' })
+    expect(last()?.proxyPort).toBeUndefined()
+    expect(last()?.entry).toBeUndefined()
+
+    // No proxy, but the port is still probed: a server started later shows up.
+    const dev = http.createServer((_q, s) => { s.end('ok') })
+    await new Promise<void>(r => dev.listen(devPort, '127.0.0.1', r))
+    try {
+      await until(() => last()?.status === 'running' ? true : undefined)
+      expect(last()?.proxyPort).toBeUndefined()
+      // A viewer that can frame it still gets one.
+      expect(await manager.open('s1', 'agent-1')).toBeNull()
+      expect(last()?.proxyPort).toBeDefined()
+    } finally {
+      dev.close()
+    }
+  })
+
   it('reclaims the preview opened longest ago when every port is taken', async () => {
     for (const id of ['a', 'b', 'c']) items.set(id, { item: { id } as CanvasItem, target: { port: devPort, path: '/' } })
     await manager.open('s1', 'a')

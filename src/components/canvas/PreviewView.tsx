@@ -65,10 +65,11 @@ export function PreviewView({ item, content, preview, onAttach, isMobile }: Prop
   useEffect(() => { if (target?.config) requestConfigs() }, [target?.config, requestConfigs])
 
   // Ask for the proxy whenever the item (or where it points) changes.
+  // The hosted web app can't reach it, so there it asks for the status only.
   const openPreview = preview.open
   // …and after every (re)join: a restarted Codekin has new proxies.
   const joinGeneration = preview.generation
-  useEffect(() => { openPreview(item.id) }, [item.id, content, openPreview, joinGeneration])
+  useEffect(() => { openPreview(item.id, !HOSTED) }, [item.id, content, openPreview, joinGeneration])
 
   const origin = state?.proxyPort ? previewOrigin(state.proxyPort, window.location) : null
   const mixed = window.location.protocol === 'https:'

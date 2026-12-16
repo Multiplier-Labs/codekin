@@ -243,6 +243,17 @@ describe('approval answers', () => {
     expect(adaptServerFrame(approver, other)).toBe(other)
   })
 
+  it('keeps the preview proxy\'s port and key on the machine', () => {
+    const state = frame({ type: 'preview_state', sessionId: 's1', preview: { itemId: 'i1', status: 'running', targetPort: 5173, managed: false, proxyPort: 32362, entry: '/__codekin/enter?k=secret&to=%2F', snapshots: true } })
+    const seen = JSON.parse(adaptServerFrame(owner, state)) as { type: string; sessionId: string; preview: Record<string, unknown> }
+    expect(seen).toEqual({ type: 'preview_state', sessionId: 's1', preview: { itemId: 'i1', status: 'running', targetPort: 5173, managed: false, snapshots: true } })
+    const plain = frame({ type: 'preview_state', sessionId: 's1', preview: { itemId: 'i1', status: 'stopped', targetPort: 5173, managed: false, snapshots: true } })
+    expect(adaptServerFrame(owner, plain)).toBe(plain)
+    // Text that merely mentions it is not a preview frame.
+    const output = frame({ type: 'output', data: '"preview_state" entry' })
+    expect(adaptServerFrame(owner, output)).toBe(output)
+  })
+
   it('lets an owner answer anything', () => {
     const state = joined(owner, 'any')
     expect(checkClientFrame(owner, state, frame({ type: 'prompt_response', requestId: 'x', value: 'yes' })).allowed).toBe(true)

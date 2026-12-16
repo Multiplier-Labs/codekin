@@ -39,7 +39,8 @@ export interface PreviewApi {
   configs: { file: string; configs: PreviewLaunchConfig[]; error?: string } | null
   requestConfigs: () => void
   /** Get the item's proxy ready and its state (on showing it). */
-  open: (itemId: string) => void
+  /** `live: false`: this viewer can't frame the proxy, so only its status is wanted. */
+  open: (itemId: string, live?: boolean) => void
   /** Start a launch configuration the user saw (`digest` from its config), then show its preview. */
   launch: (name: string, digest: string | undefined) => void
   stop: (itemId: string) => void
@@ -391,7 +392,7 @@ export function useCanvas(sessionId: string | null, send: (msg: WsClientMessage)
   // Actions are stable (they depend on the session only), so effects can call them without looping on state.
   const previewActions = useMemo(() => ({
     requestConfigs: () => { if (sessionId) send({ type: 'preview_configs' }) },
-    open: (itemId: string) => { if (sessionId) send({ type: 'preview_open', itemId }) },
+    open: (itemId: string, live = true) => { if (sessionId) send({ type: 'preview_open', itemId, ...(live ? {} : { live: false }) }) },
     launch: (name: string, digest: string | undefined) => {
       if (!sessionId) return
       setNotice(null)

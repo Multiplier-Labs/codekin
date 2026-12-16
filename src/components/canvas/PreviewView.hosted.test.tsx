@@ -47,6 +47,8 @@ describe('PreviewView (hosted)', () => {
   it('shows no frame and no new-tab link, and offers a snapshot instead', () => {
     const preview = api(running)
     const el = render(preview)
+    // It asks for the status only: no proxy is started for a page that can't reach it.
+    expect(preview.open).toHaveBeenCalledWith('p1', false)
     expect(el.querySelector('iframe')).toBeNull()
     expect(el.textContent).toContain('Take a snapshot to see the page here')
     const take = [...el.querySelectorAll('button')].find(b => b.textContent?.includes('Take a snapshot'))!

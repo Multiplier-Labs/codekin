@@ -79,7 +79,7 @@ export function buildCanvasMcpServer(api: CanvasApi): McpServer {
         'reports and explanations (markdown), tabular results (table: CSV, TSV or JSON rows), architecture or flow diagrams (diagram: Mermaid), images such as screenshots (image: a file path),',
         'interactive charts (chart: a Vega-Lite JSON spec with its data inline as data.values; add a selection param so the user can select points or ranges), and small interactive pages (html: one self-contained file with inline scripts and styles; it has no network access).',
         'Give each item a short title, mention it in one line of your reply, and revise it with canvas_update rather than creating a near-duplicate.',
-        'To show a web app you are working on, start its dev server yourself in the background, then call canvas_preview with its port: the user sees it live and can pick elements to point you at.',
+        'To show a web app you are working on, start its dev server yourself in the background, then call canvas_preview with its port: where the user\'s browser can reach this machine they see it live and can pick elements to point you at; through the hosted web app they see snapshots of it instead.',
       ].join(' '),
     },
   )
@@ -134,7 +134,7 @@ export function buildCanvasMcpServer(api: CanvasApi): McpServer {
     },
     (args) => run(async () => {
       const { item, enabled } = await api.request('POST', '/preview', args) as ItemReply & { enabled?: boolean }
-      return `Previewing port ${args.port} in Canvas as "${item.title}" (id ${item.id}).${enabled === false ? ' Note: previews are turned off on this Codekin, so the user sees only the address.' : ' The user can pick elements in it, which reach you as context.'}`
+      return `Previewing port ${args.port} in Canvas as "${item.title}" (id ${item.id}).${enabled === false ? ' Note: previews are turned off on this Codekin, so the user sees only the address.' : ' Where the user\'s browser can reach this machine (this computer or its local network) they can pick elements in it, which reach you as context; through the hosted web app they see snapshots instead.'}`
     }),
   )
 

@@ -100,8 +100,12 @@ export type WsClientMessage =
   // Live preview (docs/CANVAS-SPEC.md §8): a dev server shown in Canvas through Codekin's proxy.
   /** The session folder's launch configurations (.claude/launch.json). */
   | { type: 'preview_configs' }
-  /** Get a preview item's proxy ready to frame, and its state. */
-  | { type: 'preview_open'; itemId: string }
+  /**
+   * Get a preview item's proxy ready to frame, and its state. `live: false`
+   * comes from a viewer that can't frame the proxy (the hosted web app): it
+   * gets the server's status without a proxy being started for it.
+   */
+  | { type: 'preview_open'; itemId: string; live?: boolean }
   /** Start a launch configuration by name, after the user saw it; `digest` is the shown config's (refused if the file changed since). */
   | { type: 'preview_launch'; name: string; digest?: string }
   /** Stop or restart a server Codekin started. */

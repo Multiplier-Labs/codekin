@@ -320,17 +320,36 @@ const STANDING_APPROVAL_OPTIONS = new Set(['always_allow', 'approve_pattern'])
  * and pattern options: a grantee may not answer with them (see
  * checkClientFrame), and the browser auto-approves after a countdown
  * whenever "always allow" is offered, so an idle grantee tab would
- * otherwise approve the owner's tool calls by itself. Other frames, and
- * everything an owner sees, pass through unchanged.
+ * otherwise approve the owner's tool calls by itself. For everyone, preview
+ * state loses the proxy's port and key (withoutPreviewEntry). Other frames
+ * pass through unchanged.
  */
 export function adaptServerFrame(policy: ChannelPolicy, frame: string): string {
-  if (policy.role === 'owner') return frame
+  if (policy.role === 'owner') return withoutPreviewEntry(frame)
   const msg = parseFrame(frame) as (LocalFrame & { options?: unknown }) | null
   if (msg?.type !== 'prompt' || !Array.isArray(msg.options)) return frame
   const options = (msg.options as unknown[]).filter(
     o => !(typeof o === 'object' && o !== null && STANDING_APPROVAL_OPTIONS.has((o as { value?: unknown }).value as string)),
   )
   return options.length === msg.options.length ? frame : JSON.stringify({ ...msg, options })
+}
+
+/**
+ * A browser on the far side of a relay can't reach this machine's preview
+ * proxy, so the proxy's port and entry key (its secret) are no use to it and
+ * don't leave the machine. Grantees never get preview frames at all
+ * (checkServerFrame).
+ */
+function withoutPreviewEntry(frame: string): string {
+  if (!frame.includes('"preview_state"')) return frame
+  const msg = parseFrame(frame) as (LocalFrame & { preview?: unknown }) | null
+  if (msg?.type !== 'preview_state' || typeof msg.preview !== 'object' || msg.preview === null) return frame
+  const preview = msg.preview as Record<string, unknown>
+  if (!('entry' in preview) && !('proxyPort' in preview)) return frame
+  const rest = { ...preview }
+  delete rest.entry
+  delete rest.proxyPort
+  return JSON.stringify({ ...msg, preview: rest })
 }
 
 /** Server frames that carry diff content or review data. */
