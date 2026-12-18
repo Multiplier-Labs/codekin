@@ -26,6 +26,11 @@ export interface CanvasPublishInput {
   format?: unknown
   /** Diagram node id → { file, line, description }. */
   nodes?: unknown
+  /**
+   * A file to offer as a download with this revision, as it is (e.g. the
+   * full-size video behind a smaller one shown). Same places as `path`.
+   */
+  download?: unknown
 }
 
 /** Kinds an agent writes as content; MCP Apps come from tool calls, previews from canvas_preview. */
@@ -129,6 +134,20 @@ export class CanvasSessions {
     }
   }
 
+  /** A piece of a revision's downloadable original, as the reply to canvas_original_get. */
+  async originalChunk(sessionId: string, itemId: unknown, revision: unknown, offset: unknown, requestId: string): Promise<WsServerMessage> {
+    const base = { type: 'canvas_original_chunk' as const, sessionId, itemId: typeof itemId === 'string' ? itemId : '', revision: typeof revision === 'number' ? revision : 0, requestId, offset: typeof offset === 'number' ? offset : 0 }
+    try {
+      if (typeof itemId !== 'string') throw new CanvasError('Unknown Canvas item.')
+      if (typeof revision !== 'number' || !Number.isInteger(revision) || revision < 1) throw new CanvasError('Invalid revision.')
+      if (typeof offset !== 'number') throw new CanvasError('Invalid download offset.')
+      const chunk = await this.store.readOriginal(sessionId, itemId, revision, offset)
+      return { ...base, size: chunk.original.size, data: chunk.data.toString('base64') }
+    } catch (err) {
+      return { ...base, error: errorMessage(err) }
+    }
+  }
+
   /**
    * Open a file from the session's folder, or from an attached folder
    * (`root`), as an item. Opening the same file again adds a revision when it
@@ -190,11 +209,23 @@ export class CanvasSessions {
     if (!kind || !AGENT_KINDS.includes(kind)) throw new CanvasError(`kind must be one of: ${AGENT_KINDS.join(', ')}.`)
     if (input.kind !== undefined && existing && input.kind !== existing.kind) throw new CanvasError(`Item ${existing.id} is a ${existing.kind}; its kind can't change.`)
     if (input.content !== undefined && input.path !== undefined) throw new CanvasError('Pass either content or path, not both.')
+    const downloadFile = input.download !== undefined ? resolveAgentPath(session, input.download) : undefined
+    const original = downloadFile ? { file: downloadFile, name: path.basename(downloadFile) } : undefined
 
     let content: Buffer | string
     let mediaType: string
     let fileName: string | undefined
-    if (input.path !== undefined) {
+    let meta = input.nodes !== undefined ? { nodes: input.nodes } as CanvasCreateInput['meta'] : undefined
+    let fromFile = false
+    if (existing && original && input.content === undefined && input.path === undefined) {
+      // Only a download to add: the new revision keeps the shown content.
+      const latest = await this.store.get(sessionId, existing.id)
+      const rev = latest.item.revisions.find(r => r.n === latest.revision)
+      content = latest.content
+      mediaType = rev?.mediaType ?? ''
+      fromFile = rev?.fromFile === true
+      if (meta === undefined && latest.meta) meta = latest.meta
+    } else if (input.path !== undefined) {
       const file = resolveAgentPath(session, input.path)
       const type = canvasTypeForFile(file)
       const stat = await fs.stat(file)
@@ -208,7 +239,7 @@ export class CanvasSessions {
       else if (kind === 'markdown' || kind === 'diagram' || kind === 'chart' || kind === 'html') mediaType = TEXT_MEDIA[kind]
       else throw new CanvasError(`${fileName} can't be shown as a ${kind}.`)
     } else {
-      if (typeof input.content !== 'string') throw new CanvasError('Pass content (text) or path (a file).')
+      if (typeof input.content !== 'string') throw new CanvasError(existing ? 'Pass content (text), path (a file) or download.' : 'Pass content (text) or path (a file).')
       if (kind === 'image') throw new CanvasError('Images need a path to the image file.')
       content = input.content
       if (kind === 'table') {
@@ -219,17 +250,18 @@ export class CanvasSessions {
         mediaType = TEXT_MEDIA[kind]
       }
     }
-    const meta = input.nodes !== undefined ? { nodes: input.nodes } as CanvasCreateInput['meta'] : undefined
+    if (fileName !== undefined) fromFile = true
 
     if (existing) {
       const updated = await this.store.addRevision(sessionId, existing.id, {
-        content, mediaType, meta, fromFile: fileName !== undefined, ...(input.title !== undefined ? { title: input.title as string } : {}),
+        content, mediaType, meta, fromFile, ...(input.title !== undefined ? { title: input.title as string } : {}),
+        ...(original ? { original } : {}),
       })
       if (updated) this.changed(session, updated, 'updated')
       return updated ?? existing
     }
     const title = input.title ?? fileName
-    const item = await this.store.create(sessionId, { kind, title: title as string, source, content, mediaType, meta, fromFile: fileName !== undefined })
+    const item = await this.store.create(sessionId, { kind, title: title as string, source, content, mediaType, meta, fromFile, ...(original ? { original } : {}) })
     this.changed(session, item, 'created')
     return item
   }

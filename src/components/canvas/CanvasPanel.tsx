@@ -58,9 +58,10 @@ export function CanvasPanel({ canvas, replacesChat, isMobile, onBackToChat, last
   const readyItem = view.state === 'ready' ? view.item : null
   const readyRevision = view.state === 'ready' ? view.revision : 0
   const readyContent = view.state === 'ready' ? view.content : null
+  const fetchOriginal = canvas.downloadOriginal
   const downloads = useMemo(
-    () => (readyItem && readyContent ? exportFormats(readyItem, readyRevision, readyContent) : []),
-    [readyItem, readyRevision, readyContent],
+    () => (readyItem && readyContent ? exportFormats(readyItem, readyRevision, readyContent, fetchOriginal) : []),
+    [readyItem, readyRevision, readyContent, fetchOriginal],
   )
 
   useEffect(() => {

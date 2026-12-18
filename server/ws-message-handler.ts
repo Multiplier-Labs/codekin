@@ -477,6 +477,14 @@ export function handleWsMessage(msg: WsClientMessage, ctx: WsHandlerContext): vo
       break
     }
 
+    case 'canvas_original_get': {
+      const sessionId = clientSessions.get(ws)
+      if (typeof msg.requestId !== 'string' || msg.requestId.length > 100) break
+      if (!sessionId) { send({ type: 'canvas_original_chunk', sessionId: '', itemId: '', revision: 0, requestId: msg.requestId, offset: 0, error: 'Not in a session' }); break }
+      void sessions.canvas.originalChunk(sessionId, msg.itemId, msg.revision, msg.offset, msg.requestId).then(send)
+      break
+    }
+
     case 'canvas_open_file':
     case 'canvas_pin':
     case 'canvas_delete': {

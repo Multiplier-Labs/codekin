@@ -260,3 +260,39 @@ describe('CanvasSessions file content and item cap', () => {
     expect(ids).toHaveLength(100)
   })
 })
+
+describe('CanvasSessions downloads (originals)', () => {
+  it('keeps a file named by `download` with the new item and serves it in chunks', async () => {
+    writeFileSync(path.join(repo, 'full.mp4'), 'FULL-RESOLUTION')
+    const item = await canvas.publish('s1', { kind: 'html', title: 'Video', content: '<video></video>', download: 'full.mp4' })
+    expect(item.revisions[0].original).toMatchObject({ name: 'full.mp4', size: 15 })
+    const reply = await canvas.originalChunk('s1', item.id, 1, 0, 'r1')
+    expect(reply).toMatchObject({ type: 'canvas_original_chunk', sessionId: 's1', itemId: item.id, revision: 1, requestId: 'r1', offset: 0, size: 15 })
+    expect(Buffer.from((reply as { data: string }).data, 'base64').toString()).toBe('FULL-RESOLUTION')
+  })
+
+  it('adds only a download to an existing item, keeping what it shows', async () => {
+    const item = await canvas.publish('s1', { kind: 'markdown', title: 'Build', content: '# Build ok' })
+    writeFileSync(path.join(repo, 'build.zip'), 'zip')
+    const updated = await canvas.publish('s1', { itemId: item.id, download: 'build.zip' })
+    expect(updated.latest).toBe(2)
+    expect(updated.revisions[1]).toMatchObject({ mediaType: 'text/markdown', original: { name: 'build.zip', size: 3 } })
+    expect((await canvas.get('s1', item.id, 2) as { content: string }).content).toBe('# Build ok')
+    // The same download again changes nothing.
+    expect((await canvas.publish('s1', { itemId: item.id, download: 'build.zip' })).latest).toBe(2)
+  })
+
+  it('takes downloads only from the places `path` may name', async () => {
+    await expect(canvas.publish('s1', { kind: 'markdown', title: 'X', content: 'x', download: path.join(tmp, 'secret.md') })).rejects.toThrow(/outside the session/)
+    await expect(canvas.publish('s1', { kind: 'markdown', title: 'X', content: 'x', download: 'link.md' })).rejects.toThrow(/outside the session/)
+    await expect(canvas.publish('s1', { kind: 'markdown', title: 'X', content: 'x', download: '../secret.md' })).rejects.toThrow()
+    await expect(canvas.publish('s1', { kind: 'markdown', title: 'X', content: 'x', download: 'docs' })).rejects.toThrow(/not a file/)
+  })
+
+  it('answers a bad chunk request with an error, not a throw', async () => {
+    const item = await canvas.publish('s1', { kind: 'markdown', title: 'X', content: 'x' })
+    expect(await canvas.originalChunk('s1', item.id, 1, 0, 'r2')).toMatchObject({ requestId: 'r2', error: expect.stringMatching(/no file to download/) })
+    expect(await canvas.originalChunk('s1', 'nope', 1, 0, 'r3')).toMatchObject({ requestId: 'r3', error: 'Unknown Canvas item.' })
+    expect(await canvas.originalChunk('s1', item.id, '1', 0, 'r4')).toMatchObject({ error: 'Invalid revision.' })
+  })
+})

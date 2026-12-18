@@ -16,7 +16,7 @@ export type {
   JoeMilestone, JoeMessageTask,
   DiffScope, DiffView, DiffFileStatus, DiffFile, DiffHunk, DiffLine, DiffSummary, DiffReview,
   ReviewAnchor, ReviewComment,
-  CanvasItem, CanvasItemKind, CanvasItemMeta, CanvasItemSource, CanvasRevision,
+  CanvasItem, CanvasItemKind, CanvasItemMeta, CanvasItemSource, CanvasOriginal, CanvasRevision,
   PreviewLaunchConfig, PreviewState, PreviewStatus, PreviewTarget, SnapshotMeta, SnapshotViewport,
   PrLookupState, PrChecksSummary, PullRequestInfo, PrStatus,
   PromptOption, PromptQuestion,

@@ -112,6 +112,11 @@ export interface CanvasApi {
   preview: PreviewApi
   /** An MCP App in Canvas calls a tool on its own server (docs/CANVAS-SPEC.md §8). */
   callAppTool: (itemId: string, tool: string, args: Record<string, unknown>, confirmed: boolean) => Promise<AppToolOutcome>
+  /**
+   * Fetch a revision's downloadable original in pieces, checking its SHA-256
+   * when the browser can. `onProgress` gets the share received (0–1).
+   */
+  downloadOriginal: (itemId: string, revision: number, onProgress?: (fraction: number) => void) => Promise<Blob>
 }
 
 /** The reply to an app's tool call. */
@@ -121,6 +126,21 @@ export type AppToolOutcome =
 
 /** Longer than the server's own limit (an approval prompt may be waiting), so its answer arrives first. */
 const APP_CALL_TIMEOUT_MS = 11 * 60 * 1000
+/** How long one piece of an original may take to arrive before the download gives up. */
+const ORIGINAL_CHUNK_TIMEOUT_MS = 60_000
+
+type OriginalChunk = Extract<WsServerMessage, { type: 'canvas_original_chunk' }>
+
+function base64Bytes(b64: string): Uint8Array {
+  const bin = atob(b64)
+  const bytes = new Uint8Array(bin.length)
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i)
+  return bytes
+}
+
+function hex(buf: ArrayBuffer): string {
+  return Array.from(new Uint8Array(buf), b => b.toString(16).padStart(2, '0')).join('')
+}
 
 const contentKey = (sessionId: string, itemId: string, revision: number) => `${sessionId}/${itemId}@${revision}`
 
@@ -174,6 +194,8 @@ export function useCanvas(sessionId: string | null, send: (msg: WsClientMessage)
   const [snapshots, setSnapshots] = useState<Record<string, { busy: boolean; error?: string } | undefined>>({})
   /** App tool calls waiting for mcp_app_result, by callId. */
   const appCalls = useRef(new Map<string, (outcome: AppToolOutcome) => void>())
+  /** Downloads of originals in progress: their chunk handler, and how to ask again after a reconnect. */
+  const originalDownloads = useRef(new Map<string, { onChunk: (msg: OriginalChunk) => void; resume: () => void }>())
   /** A launch configuration the user started: its preview is shown when its state arrives. */
   const pendingLaunch = useRef<{ sessionId: string; name: string } | null>(null)
   /** A file the user asked to open: shown as soon as its item appears. */
@@ -351,7 +373,13 @@ export function useCanvas(sessionId: string | null, send: (msg: WsClientMessage)
           appCalls.current.delete(callId)
           resolve({ ok: false, error: 'The connection to Codekin dropped during the call. Try again.' })
         }
+        // A download carries on from where it was: its last request may be lost.
+        for (const d of originalDownloads.current.values()) d.resume()
         return false
+      }
+      case 'canvas_original_chunk': {
+        originalDownloads.current.get(msg.requestId)?.onChunk(msg)
+        return true
       }
       case 'mcp_app_result': {
         const resolve = appCalls.current.get(msg.callId)
@@ -444,6 +472,48 @@ export function useCanvas(sessionId: string | null, send: (msg: WsClientMessage)
     })
   }, [send])
 
+  const downloadOriginal = useCallback((itemId: string, revision: number, onProgress?: (fraction: number) => void): Promise<Blob> => {
+    const requestId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
+    const sha256 = items.find(i => i.id === itemId)?.revisions.find(r => r.n === revision)?.original?.sha256
+    return new Promise<Blob>((resolve, reject) => {
+      let buf: Uint8Array<ArrayBuffer> | null = null
+      let received = 0
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const finish = () => { clearTimeout(timer); originalDownloads.current.delete(requestId) }
+      const fail = (message: string) => { finish(); reject(new Error(message)) }
+      const ask = () => {
+        clearTimeout(timer)
+        timer = setTimeout(() => { fail('The download stopped: Codekin did not answer.') }, ORIGINAL_CHUNK_TIMEOUT_MS)
+        send({ type: 'canvas_original_get', itemId, revision, offset: received, requestId })
+      }
+      const onChunk = (msg: OriginalChunk) => {
+        if (msg.offset !== received) return
+        if (msg.error !== undefined || msg.data === undefined || msg.size === undefined) { fail(msg.error ?? 'The download failed.'); return }
+        if (!buf) buf = new Uint8Array(msg.size)
+        const bytes = base64Bytes(msg.data)
+        if (msg.size !== buf.length || received + bytes.length > buf.length || (bytes.length === 0 && received < buf.length)) { fail('The file changed during the download.'); return }
+        buf.set(bytes, received)
+        received += bytes.length
+        onProgress?.(buf.length ? received / buf.length : 1)
+        if (received < buf.length) { ask(); return }
+        finish()
+        const done = buf
+        // Checked where the browser offers it (secure pages): the bytes are the ones kept.
+        // Undefined on plain-HTTP pages, whatever the types say.
+        const subtle = (globalThis.crypto as Crypto | undefined)?.subtle
+        const check = sha256 && subtle
+          ? subtle.digest('SHA-256', done).then(d => hex(d) === sha256)
+          : Promise.resolve(true)
+        check.then(
+          (ok) => { if (ok) resolve(new Blob([done])); else reject(new Error('The downloaded file does not match the one kept.')) },
+          () => { resolve(new Blob([done])) },
+        )
+      }
+      originalDownloads.current.set(requestId, { onChunk, resume: ask })
+      ask()
+    })
+  }, [send, items])
+
   // A new session starts without a stale notice.
   useEffect(() => {
     setNotice(null) // eslint-disable-line react-hooks/set-state-in-effect -- reset per session
@@ -454,6 +524,6 @@ export function useCanvas(sessionId: string | null, send: (msg: WsClientMessage)
     items, loaded: !!sessionId && sessionId in itemsBySession, selected, view, open, notice,
     dismissNotice: () => { setNotice(null) },
     setOpen, toggle, select, step, openFile, handleMessage, refresh, retry,
-    openAt, showRevision, pin, remove, setReading, compare, setCompare, revisionContent, preview, callAppTool,
+    openAt, showRevision, pin, remove, setReading, compare, setCompare, revisionContent, preview, callAppTool, downloadOriginal,
   }
 }
