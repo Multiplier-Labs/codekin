@@ -1,7 +1,7 @@
 /** Tests for Canvas downloads: file names, table conversions, and the formats each kind offers. */
 import { describe, it, expect } from 'vitest'
 import type { CanvasItem, CanvasItemKind } from '../types'
-import { exportFileName, exportFormats, tableToCsv, tableToJson, tableToTsv } from './canvasExport'
+import { exportFileName, exportFormats, formatBytes, tableToCsv, tableToJson, tableToTsv } from './canvasExport'
 import { parseTable, TABLE_LIMITS } from './canvasTable'
 
 function item(kind: CanvasItemKind, title = 'Report', latest = 1): CanvasItem {
@@ -87,5 +87,40 @@ describe('exportFormats', () => {
     expect(exportFormats(item('diagram'), 1, content('graph TD; a-->b', 'text/vnd.mermaid')).map(f => f.ext)).toEqual(['mmd', 'svg'])
     expect(exportFormats(item('chart'), 1, content('{}', 'application/vnd.vegalite+json')).map(f => f.ext)).toEqual(['vl.json'])
     expect(exportFormats(item('preview'), 1, content('{}', 'application/vnd.codekin.preview+json'))).toEqual([])
+  })
+})
+
+describe('originals', () => {
+  const withOriginal = (n: number): CanvasItem => {
+    const it = item('html', 'Video', 2)
+    return { ...it, revisions: [
+      { n: 1, createdAt: '2026-11-14T10:00:00Z', size: 3, mediaType: 'text/html' },
+      { n: 2, createdAt: '2026-11-14T10:00:00Z', size: 3, mediaType: 'text/html', ...(n === 2 ? { original: { name: 'clip.full.mp4', size: 7_900_000, sha256: 'a'.repeat(64) } } : {}) },
+    ] }
+  }
+  const content = { content: '<p>', encoding: 'utf8' as const, mediaType: 'text/html' }
+
+  it('offers the revision\'s original first, saved under its own name', async () => {
+    const calls: Array<[string, number]> = []
+    const fetchOriginal = (itemId: string, revision: number) => { calls.push([itemId, revision]); return Promise.resolve(new Blob(['bytes'])) }
+    const formats = exportFormats(withOriginal(2), 2, content, fetchOriginal)
+    expect(formats.map(f => [f.id, f.label, f.ext, f.hint])).toEqual([
+      ['original', 'clip.full.mp4', 'mp4', '7.9 MB'],
+      ['html', 'HTML page', 'html', undefined],
+    ])
+    const file = await formats[0].build()
+    expect(file.filename).toBe('clip.full.mp4')
+    expect(await text(file.data)).toBe('bytes')
+    expect(calls).toEqual([['i1', 2]])
+  })
+
+  it('offers no original for a revision without one, or without a way to fetch it', () => {
+    expect(exportFormats(withOriginal(2), 1, content, () => Promise.resolve(new Blob([]))).map(f => f.id)).toEqual(['html'])
+    expect(exportFormats(withOriginal(2), 2, content).map(f => f.id)).toEqual(['html'])
+  })
+
+  it('formats sizes the way file managers do', () => {
+    expect([formatBytes(512), formatBytes(1500), formatBytes(7_900_000), formatBytes(210_000_000), formatBytes(1_200_000_000)])
+      .toEqual(['512 B', '1.5 KB', '7.9 MB', '210 MB', '1.2 GB'])
   })
 })

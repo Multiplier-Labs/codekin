@@ -337,6 +337,17 @@ describe('canvas', () => {
     expect(checkClientFrame(editor, joined(editor), open).allowed).toBe(true)
   })
 
+  it('needs view_diff to download an original, both ways', () => {
+    const get = frame({ type: 'canvas_original_get', itemId: 'x', revision: 1, offset: 0, requestId: 'r1' })
+    expect(checkClientFrame(watcher, joined(watcher), get).allowed).toBe(false)
+    expect(checkClientFrame(viewer, joined(viewer), get).allowed).toBe(true)
+    expect(checkClientFrame(viewer, newChannelState(), get).allowed).toBe(false)
+    const chunk = frame({ type: 'canvas_original_chunk', sessionId: 's1', itemId: 'x', revision: 1, requestId: 'r1', offset: 0, size: 3, data: 'YWJj' })
+    expect(checkServerFrame(watcher, joined(watcher), chunk)).toBe(false)
+    expect(checkServerFrame(viewer, joined(viewer), chunk)).toBe(true)
+    expect(checkServerFrame(viewer, joined(viewer), frame({ type: 'canvas_original_chunk', sessionId: 's2', itemId: 'x', revision: 1, requestId: 'r1', offset: 0 }))).toBe(false)
+  })
+
   it('keeps pinning and deleting owner-only', () => {
     for (const msg of [{ type: 'canvas_pin', itemId: 'x', revision: 1 }, { type: 'canvas_delete', itemId: 'x' }]) {
       expect(checkClientFrame(editor, joined(editor), frame(msg)).allowed).toBe(false)

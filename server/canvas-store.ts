@@ -5,8 +5,9 @@
  * a Markdown document, a table, a diagram or an image. Items live outside the
  * repository, under `<root>/<session>/`:
  *
- *   <itemId>.json   item metadata and per-revision kind data (atomic rename)
- *   <itemId>/<n>    content of revision n
+ *   <itemId>.json          item metadata and per-revision kind data (atomic rename)
+ *   <itemId>/<n>           content of revision n
+ *   <itemId>/<n>.original  the file revision n offers as a download, if any
  *
  * Metadata is held in memory (loaded once from disk) so session lists can
  * summarize every session synchronously. Writes for one session run one at a
@@ -14,16 +15,24 @@
  */
 
 import { createHash, randomUUID } from 'crypto'
-import { existsSync, readdirSync, readFileSync } from 'fs'
+import { createReadStream, createWriteStream, existsSync, readdirSync, readFileSync } from 'fs'
 import { promises as fs } from 'fs'
 import path from 'path'
-import type { CanvasItem, CanvasItemKind, CanvasItemMeta, CanvasItemSource, CanvasRevision, SnapshotMeta } from './protocol.js'
+import { Transform } from 'stream'
+import { pipeline } from 'stream/promises'
+import type { CanvasItem, CanvasItemKind, CanvasItemMeta, CanvasItemSource, CanvasOriginal, CanvasRevision, SnapshotMeta } from './protocol.js'
 
 export const CANVAS_LIMITS = {
   maxItems: 100,
   maxRevisions: 50,
   maxTextBytes: 1024 * 1024,
   maxImageBytes: 2 * 1024 * 1024,
+  /** One revision's downloadable original. */
+  maxOriginalBytes: 200 * 1024 * 1024,
+  /** Every original a session keeps, across its items and revisions. */
+  maxSessionOriginalBytes: 1024 * 1024 * 1024,
+  /** A piece of an original sent per canvas_original_chunk (base64 adds a third over the wire). */
+  originalChunkBytes: 1024 * 1024,
   maxTitleLength: 200,
   maxDiagramNodes: 500,
   maxNodeFieldLength: 1000,
@@ -66,12 +75,21 @@ export interface CanvasContentInput {
   meta?: CanvasItemMeta
   /** The content was read from a file (recorded on the revision). */
   fromFile?: boolean
+  /** A file to keep with the revision as its downloadable original: copied now. */
+  original?: { file: string; name: string }
 }
 
 export interface CanvasCreateInput extends CanvasContentInput {
   kind: CanvasItemKind
   title: string
   source: CanvasItemSource
+}
+
+/** A piece of a revision's original. */
+export interface CanvasOriginalChunk {
+  original: CanvasOriginal
+  offset: number
+  data: Buffer
 }
 
 export interface CanvasRevisionContent {
@@ -232,6 +250,20 @@ function checkContent(kind: CanvasItemKind, input: CanvasContentInput): Buffer {
   return buf
 }
 
+/** A name to save an original under: its base name, without control characters. */
+function checkOriginalName(name: string): string {
+  const base = path.basename(name.replace(/\\/g, '/')).replace(/[\p{Cc}]+/gu, '').trim()
+  if (!base || base === '.' || base === '..') throw new CanvasError('The download needs a file name.')
+  return base.slice(0, 255)
+}
+
+/** A stored original record, as read back from disk. */
+function isOriginal(v: unknown): v is CanvasOriginal {
+  const o = (typeof v === 'object' && v !== null ? v : {}) as Record<string, unknown>
+  return typeof o.name === 'string' && typeof o.size === 'number' && Number.isInteger(o.size) && o.size >= 0 &&
+    typeof o.sha256 === 'string' && /^[0-9a-f]{64}$/.test(o.sha256)
+}
+
 /** Directory name for a session id; ids that aren't path-safe are hashed. */
 function sessionDirName(sessionId: string): string {
   return /^[A-Za-z0-9_-]{1,128}$/.test(sessionId)
@@ -295,6 +327,35 @@ export class CanvasStore {
     return { item: stored.item, revision: n, content, ...(meta ? { meta } : {}) }
   }
 
+  /** A piece of a revision's original: at most `originalChunkBytes` from `offset`. */
+  async readOriginal(sessionId: string, itemId: string, revision: number, offset: number): Promise<CanvasOriginalChunk> {
+    const stored = this.stored(sessionId, itemId)
+    const rev = stored.item.revisions.find(r => r.n === revision)
+    if (!rev) throw new CanvasError(`Revision ${revision} of "${stored.item.title}" is no longer available.`)
+    const original = rev.original
+    if (!isOriginal(original)) throw new CanvasError(`Revision ${revision} of "${stored.item.title}" has no file to download.`)
+    if (!Number.isInteger(offset) || offset < 0 || offset > original.size) throw new CanvasError('Invalid download offset.')
+    const length = Math.min(CANVAS_LIMITS.originalChunkBytes, original.size - offset)
+    const data = Buffer.alloc(length)
+    let handle: Awaited<ReturnType<typeof fs.open>>
+    try {
+      handle = await fs.open(this.originalPath(sessionId, itemId, revision), 'r')
+    } catch {
+      throw new CanvasError(`The file "${original.name}" is no longer available.`)
+    }
+    try {
+      let read = 0
+      while (read < length) {
+        const { bytesRead } = await handle.read(data, read, length - read, offset + read)
+        if (bytesRead === 0) throw new CanvasError(`The file "${original.name}" is incomplete.`)
+        read += bytesRead
+      }
+    } finally {
+      await handle.close()
+    }
+    return { original, offset, data }
+  }
+
   // --- writes --------------------------------------------------------------
 
   async create(sessionId: string, input: CanvasCreateInput): Promise<CanvasItem> {
@@ -302,24 +363,35 @@ export class CanvasStore {
     const title = checkTitle(input.title)
     const content = checkContent(input.kind, input)
     const meta = checkMeta(input.kind, input.meta)
+    const originalName = input.original ? checkOriginalName(input.original.name) : undefined
     return this.serial(sessionId, async () => {
       const items = this.sessionItems(sessionId)
       if (items.size >= CANVAS_LIMITS.maxItems) throw new CanvasError(`A session can hold at most ${CANVAS_LIMITS.maxItems} Canvas items. Delete some first.`)
       const now = new Date().toISOString()
       const id = randomUUID()
-      const stored: StoredItem = {
-        item: {
-          id, kind: input.kind, title, source: input.source,
-          revisions: [{ n: 1, createdAt: now, size: content.length, mediaType: input.mediaType, ...(input.fromFile ? { fromFile: true as const } : {}) }],
-          latest: 1, createdAt: now, updatedAt: now,
-        },
-        meta: meta ? { 1: meta } : {},
+      const dir = path.join(this.sessionDir(sessionId), id)
+      await fs.mkdir(dir, { recursive: true, mode: 0o700 })
+      let original: CanvasOriginal | undefined
+      try {
+        if (input.original && originalName) {
+          original = await this.copyOriginal(sessionId, input.original.file, originalName, this.originalPath(sessionId, id, 1))
+        }
+        const stored: StoredItem = {
+          item: {
+            id, kind: input.kind, title, source: input.source,
+            revisions: [{ n: 1, createdAt: now, size: content.length, mediaType: input.mediaType, ...(input.fromFile ? { fromFile: true as const } : {}), ...(original ? { original } : {}) }],
+            latest: 1, createdAt: now, updatedAt: now,
+          },
+          meta: meta ? { 1: meta } : {},
+        }
+        await fs.writeFile(this.contentPath(sessionId, id, 1), content)
+        await this.writeMeta(sessionId, stored)
+        items.set(id, stored)
+        return stored.item
+      } catch (err) {
+        await fs.rm(dir, { recursive: true, force: true })
+        throw err
       }
-      await fs.mkdir(path.join(this.sessionDir(sessionId), id), { recursive: true, mode: 0o700 })
-      await fs.writeFile(this.contentPath(sessionId, id, 1), content)
-      await this.writeMeta(sessionId, stored)
-      items.set(id, stored)
-      return stored.item
     })
   }
 
@@ -329,29 +401,45 @@ export class CanvasStore {
     const content = checkContent(current.item.kind, input)
     const meta = checkMeta(current.item.kind, input.meta)
     const title = input.title !== undefined ? checkTitle(input.title) : undefined
+    const originalName = input.original ? checkOriginalName(input.original.name) : undefined
     return this.serial(sessionId, async () => {
       const stored = this.stored(sessionId, itemId)
-      const latest = stored.item.revisions.at(-1)
-      if (latest && latest.size === content.length && latest.mediaType === input.mediaType &&
-          (title === undefined || title === stored.item.title) &&
-          JSON.stringify(meta ?? null) === JSON.stringify(stored.meta[latest.n] ?? null)) {
-        const previous = await fs.readFile(this.contentPath(sessionId, itemId, latest.n)).catch(() => null)
-        if (previous?.equals(content)) return null
-      }
       const n = stored.item.latest + 1
-      const now = new Date().toISOString()
-      const revisions: CanvasRevision[] = [...stored.item.revisions, { n, createdAt: now, size: content.length, mediaType: input.mediaType, ...(input.fromFile ? { fromFile: true as const } : {}) }]
-      const dropped = pruneRevisions(revisions, stored.item.pinnedRevision)
-      const next: StoredItem = {
-        item: { ...stored.item, ...(title ? { title } : {}), revisions: revisions.filter(r => !dropped.includes(r.n)), latest: n, updatedAt: now },
-        meta: Object.fromEntries(Object.entries({ ...stored.meta, ...(meta ? { [n]: meta } : {}) })
-          .filter(([k]) => !dropped.includes(Number(k)))),
+      const originalFile = this.originalPath(sessionId, itemId, n)
+      let original: CanvasOriginal | undefined
+      try {
+        if (input.original && originalName) original = await this.copyOriginal(sessionId, input.original.file, originalName, originalFile)
+        const latest = stored.item.revisions.at(-1)
+        if (latest && latest.size === content.length && latest.mediaType === input.mediaType &&
+            (title === undefined || title === stored.item.title) &&
+            JSON.stringify(meta ?? null) === JSON.stringify(stored.meta[latest.n] ?? null) &&
+            latest.original?.sha256 === original?.sha256 && latest.original?.name === original?.name) {
+          const previous = await fs.readFile(this.contentPath(sessionId, itemId, latest.n)).catch(() => null)
+          if (previous?.equals(content)) {
+            await fs.rm(originalFile, { force: true })
+            return null
+          }
+        }
+        const now = new Date().toISOString()
+        const revisions: CanvasRevision[] = [...stored.item.revisions, { n, createdAt: now, size: content.length, mediaType: input.mediaType, ...(input.fromFile ? { fromFile: true as const } : {}), ...(original ? { original } : {}) }]
+        const dropped = pruneRevisions(revisions, stored.item.pinnedRevision)
+        const next: StoredItem = {
+          item: { ...stored.item, ...(title ? { title } : {}), revisions: revisions.filter(r => !dropped.includes(r.n)), latest: n, updatedAt: now },
+          meta: Object.fromEntries(Object.entries({ ...stored.meta, ...(meta ? { [n]: meta } : {}) })
+            .filter(([k]) => !dropped.includes(Number(k)))),
+        }
+        await fs.writeFile(this.contentPath(sessionId, itemId, n), content)
+        await this.writeMeta(sessionId, next)
+        this.sessionItems(sessionId).set(itemId, next)
+        await Promise.all(dropped.flatMap(d => [
+          fs.rm(this.contentPath(sessionId, itemId, d), { force: true }),
+          fs.rm(this.originalPath(sessionId, itemId, d), { force: true }),
+        ]))
+        return next.item
+      } catch (err) {
+        if (!this.sessionItems(sessionId).get(itemId)?.item.revisions.some(r => r.n === n)) await fs.rm(originalFile, { force: true })
+        throw err
       }
-      await fs.writeFile(this.contentPath(sessionId, itemId, n), content)
-      await this.writeMeta(sessionId, next)
-      this.sessionItems(sessionId).set(itemId, next)
-      await Promise.all(dropped.map(d => fs.rm(this.contentPath(sessionId, itemId, d), { force: true })))
-      return next.item
     })
   }
 
@@ -448,6 +536,55 @@ export class CanvasStore {
 
   private contentPath(sessionId: string, itemId: string, n: number): string {
     return path.join(this.sessionDir(sessionId), itemId, String(n))
+  }
+
+  private originalPath(sessionId: string, itemId: string, n: number): string {
+    return path.join(this.sessionDir(sessionId), itemId, `${n}.original`)
+  }
+
+  /** Bytes of every original the session keeps. */
+  private sessionOriginalBytes(sessionId: string): number {
+    let total = 0
+    for (const { item } of this.loaded().get(sessionId)?.values() ?? []) {
+      for (const r of item.revisions) if (isOriginal(r.original)) total += r.original.size
+    }
+    return total
+  }
+
+  /**
+   * Copy a file to `dest` as a revision's original, hashing it on the way.
+   * Checked against the size limits before and while copying (the file may
+   * grow); a refused or failed copy leaves nothing behind.
+   */
+  private async copyOriginal(sessionId: string, file: string, name: string, dest: string): Promise<CanvasOriginal> {
+    const mib = (n: number) => `${Math.round(n / 1024 / 1024)} MiB`
+    const stat = await fs.stat(file).catch(() => null)
+    if (!stat?.isFile()) throw new CanvasError(`${name} is not a file.`)
+    const room = CANVAS_LIMITS.maxSessionOriginalBytes - this.sessionOriginalBytes(sessionId)
+    const limit = Math.min(CANVAS_LIMITS.maxOriginalBytes, room)
+    const tooLarge = () => new CanvasError(stat.size > CANVAS_LIMITS.maxOriginalBytes || limit === CANVAS_LIMITS.maxOriginalBytes
+      ? `${name} is too large to keep for download (limit ${mib(CANVAS_LIMITS.maxOriginalBytes)}).`
+      : `This session's Canvas already keeps ${mib(CANVAS_LIMITS.maxSessionOriginalBytes - room)} of downloads (limit ${mib(CANVAS_LIMITS.maxSessionOriginalBytes)}): delete some items first.`)
+    if (stat.size > limit) throw tooLarge()
+    const hash = createHash('sha256')
+    let size = 0
+    const count = new Transform({
+      transform(chunk: Buffer, _enc, done) {
+        size += chunk.length
+        if (size > limit) { done(tooLarge()); return }
+        hash.update(chunk)
+        done(null, chunk)
+      },
+    })
+    const tmp = `${dest}.${process.pid}.tmp`
+    try {
+      await pipeline(createReadStream(file), count, createWriteStream(tmp, { mode: 0o600 }))
+      await fs.rename(tmp, dest)
+    } catch (err) {
+      await fs.rm(tmp, { force: true })
+      throw err
+    }
+    return { name, size, sha256: hash.digest('hex') }
   }
 
   private async writeMeta(sessionId: string, stored: StoredItem): Promise<void> {

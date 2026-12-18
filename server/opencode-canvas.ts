@@ -55,6 +55,7 @@ const nodes = z.record(z.string(), z.object({
   line: z.number().int().positive().optional(),
   description: z.string().optional().describe('One or two sentences shown when the user clicks the node'),
 })).optional().describe('Diagram only: Mermaid node id -> what it refers to')
+const download = z.string().optional().describe('A file the user can download from the item as it is, e.g. the full-resolution video behind a smaller one you show (up to 200 MiB; copied when shown). Same places as path.')
 
 export const show = {
   description: 'Show output in the Canvas beside the chat instead of pasting it into your reply: a Markdown report (markdown), table rows (table: CSV, TSV or JSON), a Mermaid diagram (diagram), an image file (image, via path), a Vega-Lite chart with inline data (chart), or a self-contained HTML page with no network (html). Returns the item id for canvas_update.',
@@ -65,6 +66,7 @@ export const show = {
     path: z.string().optional().describe('A file in the working directory instead of content. Required for images.'),
     format: z.enum(['csv', 'tsv', 'json']).optional().describe('Table only: how inline content is encoded (default csv)'),
     nodes,
+    download,
   },
   async execute(args: Record<string, unknown>, context: { sessionID: string }) {
     const { item } = await call(context.sessionID, 'POST', '', args)
@@ -73,7 +75,7 @@ export const show = {
 }
 
 export const update = {
-  description: 'Revise a Canvas item you showed earlier: new content (or path) and optionally a new title. Earlier revisions stay available to the user.',
+  description: 'Revise a Canvas item you showed earlier: new content (or path) and optionally a new title, or only a download to offer with what it shows. Earlier revisions stay available to the user.',
   args: {
     itemId: z.string().describe('The id canvas_show returned'),
     title: z.string().optional(),
@@ -81,6 +83,7 @@ export const update = {
     path: z.string().optional(),
     format: z.enum(['csv', 'tsv', 'json']).optional(),
     nodes,
+    download,
   },
   async execute(args: Record<string, unknown>, context: { sessionID: string }) {
     const { itemId, ...rest } = args

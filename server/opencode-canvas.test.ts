@@ -58,7 +58,7 @@ describe('the generated tool file', () => {
       .mockResolvedValueOnce(new Response(JSON.stringify({ error: 'Images need a path to the image file.' }), { status: 400 }))
     vi.stubGlobal('fetch', fetchMock)
     const tools = await loadTools()
-    expect(Object.keys(tools.show.args)).toEqual(['title', 'kind', 'content', 'path', 'format', 'nodes'])
+    expect(Object.keys(tools.show.args)).toEqual(['title', 'kind', 'content', 'path', 'format', 'nodes', 'download'])
 
     expect(await tools.show.execute({ title: 'Report', kind: 'markdown', content: '# x' }, { sessionID: 'ses_1' })).toMatch(/id i1, revision 1/)
     expect(fetchMock.mock.calls[0][0]).toBe('http://127.0.0.1:4321/api/opencode-canvas/ses_1/items')

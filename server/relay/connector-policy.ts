@@ -353,8 +353,8 @@ function withoutPreviewEntry(frame: string): string {
   return JSON.stringify({ ...msg, preview: rest })
 }
 
-/** Server frames that carry diff content or review data. */
-const DIFF_FRAME_TYPES = new Set(['diff_result', 'review_comments', 'pr_status', 'change_summary'])
+/** Server frames that carry diff content, review data or a file's bytes. */
+const DIFF_FRAME_TYPES = new Set(['diff_result', 'review_comments', 'pr_status', 'change_summary', 'canvas_original_chunk'])
 
 /**
  * Whether a frame from the browser may be forwarded to the local server, and
@@ -418,6 +418,12 @@ export function checkClientFrame(policy: ChannelPolicy, state: ChannelState, fra
     case 'canvas_list':
     case 'canvas_get':
       return requirePermission(policy, state, 'view', 'Viewing this session is not granted')
+    // An original is a file from the owner's machine, kept as it is: gated
+    // like files opened from the repository.
+    case 'canvas_original_get': {
+      const view = requirePermission(policy, state, 'view', 'Viewing this session is not granted')
+      return view.allowed ? requirePermission(policy, state, 'view_diff', 'Downloading files is not granted') : view
+    }
 
     // Older transcript of the joined session: the same right as the join's replay.
     case 'load_history':

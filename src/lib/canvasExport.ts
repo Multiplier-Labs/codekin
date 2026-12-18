@@ -2,7 +2,8 @@
  * Download a Canvas item as a file (docs/CANVAS-SPEC.md §4): every item kind
  * except live previews saves in the format it is stored in, and tables and
  * diagrams also convert, to CSV, TSV, JSON or a Markdown table, and to an SVG
- * image.
+ * image. A revision that keeps an original file (shown smaller, kept as it
+ * is) offers that first.
  */
 
 import type { CanvasItem } from '../types'
@@ -22,7 +23,23 @@ export interface ExportFormat {
   label: string
   /** File extension, without the dot. */
   ext: string
-  build: () => Promise<ExportFile>
+  /** Shown in the menu instead of the extension (an original's size). */
+  hint?: string
+  /** `onProgress` gets the share done (0–1), for downloads that take a while. */
+  build: (onProgress?: (fraction: number) => void) => Promise<ExportFile>
+}
+
+/** Fetches a revision's original (useCanvas `downloadOriginal`). */
+export type FetchOriginal = (itemId: string, revision: number, onProgress?: (fraction: number) => void) => Promise<Blob>
+
+/** "812 KB", "7.9 MB", "1.2 GB" (decimal units, as file managers show them). */
+export function formatBytes(n: number): string {
+  if (n < 1000) return `${n} B`
+  const units = ['KB', 'MB', 'GB']
+  let v = n
+  let unit = ''
+  for (const u of units) { v /= 1000; unit = u; if (v < 1000) break }
+  return `${v < 10 ? v.toFixed(1) : Math.round(v)} ${unit}`
 }
 
 const MAX_NAME = 100
@@ -91,7 +108,21 @@ const TABLE_FORMATS = [
  * The ways to save the shown revision of an item, the stored format first.
  * Empty for live previews, which have nothing to save.
  */
-export function exportFormats(item: CanvasItem, revision: number, content: CanvasContent): ExportFormat[] {
+export function exportFormats(item: CanvasItem, revision: number, content: CanvasContent, fetchOriginal?: FetchOriginal): ExportFormat[] {
+  const original = item.revisions.find(r => r.n === revision)?.original
+  const stored = storedFormats(item, revision, content)
+  if (!original || !fetchOriginal) return stored
+  const ext = /\.([^./\\]+)$/.exec(original.name)?.[1] ?? ''
+  return [{
+    id: 'original', label: original.name, ext, hint: formatBytes(original.size),
+    build: async (onProgress) => {
+      const blob = await fetchOriginal(item.id, revision, onProgress)
+      return { data: blob, filename: original.name, mediaType: 'application/octet-stream' }
+    },
+  }, ...stored]
+}
+
+function storedFormats(item: CanvasItem, revision: number, content: CanvasContent): ExportFormat[] {
   const rev = revision === item.latest ? undefined : revision
   const name = (ext: string) => exportFileName(item.title, ext, rev)
   const text = (id: string, label: string, ext: string, mediaType: string): ExportFormat =>

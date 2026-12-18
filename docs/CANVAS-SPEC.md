@@ -26,7 +26,7 @@ An item belongs to one session and has an ordered list of revisions.
 | `kind` | `markdown`, `table`, `diagram`, `image`, `chart` (Vega-Lite), `html`, `mcp_app` (from a tool call) or `preview` (a dev server) |
 | `title` | Shown in the switcher and chat card |
 | `source` | Who made it: `{ type: 'agent' }`, `{ type: 'file', path }` (opened by the user), `{ type: 'mcp', server }` or `{ type: 'launch', config }` (a preview the user started) |
-| `revisions` | `{ n, createdAt, size, mediaType }`, numbered from 1 |
+| `revisions` | `{ n, createdAt, size, mediaType, original? }`, numbered from 1. `original` is `{ name, size, sha256 }`: a file kept with the revision to download as it is |
 | `latest` | Highest revision number |
 | `pinnedRevision` | Set when the user pins; new revisions then wait instead of replacing the view |
 | `createdAt` / `updatedAt` | ISO timestamps |
@@ -41,7 +41,9 @@ An item belongs to one session and has an ordered list of revisions.
 
 **Limits:** 100 items per session, 50 revisions per item (the oldest unpinned revisions are dropped first), 1 MiB per text revision and 2 MiB per image revision. A dropped revision that an attachment still refers to shows "This revision is no longer available".
 
-**Storage:** `DATA_DIR/canvas/<sessionId>/` (default `~/.codekin/canvas`), never in the repository. Each item has a metadata file and one content file per revision.
+**Originals.** What Canvas shows has to fit those limits, so an agent may show a smaller stand-in (a scaled-down video in an HTML page, a downsized image, a page summarizing a build) and keep the real file with the revision as its *original*, up to 200 MiB per file and 1 GiB per session across all items and revisions (`CANVAS_LIMITS.maxOriginalBytes` and `maxSessionOriginalBytes` in `server/canvas-store.ts`). The file is copied into the store when the revision is made, with its SHA-256, so a later download gets exactly that file even if it changed or was deleted since. Originals are never shown, only downloaded, and go when their revision is pruned or the item deleted. A revision whose content, title and original are all unchanged is no new revision.
+
+**Storage:** `DATA_DIR/canvas/<sessionId>/` (default `~/.codekin/canvas`), never in the repository. Each item has a metadata file and one content file per revision, plus `<n>.original` for a revision that keeps an original.
 
 - Items are kept while a session is archived.
 - They are deleted when the session is deleted. The transcript archive keeps the chat cards, but not the items.
@@ -56,6 +58,7 @@ Canvas uses the session WebSocket, like review comments, so it follows the sessi
 |---|---|
 | `canvas_list` | Reply with `canvas_items` |
 | `canvas_get { itemId, revision? }` | Reply with `canvas_item` (latest revision when omitted) |
+| `canvas_original_get { itemId, revision, offset, requestId }` | Reply with the next piece of the revision's original (`canvas_original_chunk`) |
 | `canvas_open_file { path, root? }` | Create an item from a file in the session's working directory or an attached folder. Re-opening the same file adds a revision when its content changed |
 | `canvas_pin { itemId, revision \| null }` | Pin at a revision, or unpin |
 | `canvas_delete { itemId }` | Delete the item and its revisions |
@@ -67,6 +70,7 @@ Canvas uses the session WebSocket, like review comments, so it follows the sessi
 | `canvas_items { sessionId, items }` | Reply to `canvas_list`, and broadcast to the session after any change |
 | `canvas_item { sessionId, item, revision, content, encoding }` | Reply to `canvas_get`. `encoding` is `utf8` or `base64` |
 | `canvas_event { sessionId, itemId, kind, title, revision, action }` | Added to the transcript when an item is `created` or `updated`; renders as the chat card |
+| `canvas_original_chunk { sessionId, itemId, revision, requestId, offset, size?, data?, error? }` | Reply to `canvas_original_get`, to the asking client only: up to 1 MiB of the original from `offset`, base64, and its total `size`; or `error` |
 | `canvas_error { sessionId?, message }` | A failed request |
 
 **Live preview** (section 8):
@@ -88,6 +92,7 @@ Canvas uses the session WebSocket, like review comments, so it follows the sessi
 - The server calls `POST/GET /api/sessions/:id/canvas/items[/:itemId]` with the session-scoped token the agent's process already carries. That token reaches only its own session.
 - These routes are local only; the relay never proxies them.
 - Content is inline text, or a file in the session's folder, an attached folder or the screenshots folder. Images always come from a file.
+- `canvas_show` and `canvas_update` take an optional `download`: a file from the same places, kept as the new revision's original. `canvas_update` with only `download` adds a revision that keeps the shown content and offers the file.
 - How each harness gets the server:
   - **Claude:** `--mcp-config`, with the tools pre-approved through `--allowedTools`.
   - **Codex:** `-c mcp_servers.codekin_canvas.*` overrides, which forward the session env by name and set `default_tools_approval_mode="approve"`.
@@ -104,6 +109,7 @@ The session list carries `canvas: { items, pinnedBehind }` per session, so the s
 - `canvas_list`, `canvas_get` and the server frames need `view`.
 - `canvas_item` frames for items opened from repository files also need `view_diff`, because their content is code, as with diffs.
 - `canvas_open_file` needs `view_diff` and `send_prompt`.
+- Originals are files from the owner's machine: `canvas_original_get` and the `canvas_original_chunk` frames need `view_diff` too.
 - Pin and delete are owner-only.
 - Tool calls from MCP Apps (`mcp_app_call`) are owner-only: they run tools on the owner's machine.
 - Previews are owner-only, both the `preview_*` requests and the `preview_*` frames. Their state carries the proxy's key, and server output can carry anything the dev server prints.
@@ -129,6 +135,8 @@ When Canvas opens, the work area takes most of the window.
 **Auto-open:** the first agent-published item in a session opens Canvas; later items and revisions only post a chat card. This is a setting with three values: first item (default), every item, never. Canvas never auto-opens on phones, while the composer has text, or for a revision.
 
 **Download:** the item header's Download button saves the shown revision as a file named after the item's title (`-revN` added for an older revision). Every kind except a live preview saves in its stored format: Markdown `.md`, tables as stored (`.csv`, `.tsv` or `.json`), Mermaid `.mmd`, Vega-Lite `.vl.json`, HTML `.html`, images in their own format. Tables also convert to CSV, TSV, JSON and a Markdown table, and diagrams to an SVG image; a table too large to show in full offers only its stored file. Below 520 px of Canvas width the formats move into the ⋯ menu. The desktop app saves page-made files (`blob:` and `data:` URLs) to the Downloads folder.
+
+A revision that keeps an original lists it first, under **Original file**, with its name and size. It arrives in 1 MiB pieces over the session's WebSocket, one piece in flight at a time, so it works the same locally and through a relay (whose frames are capped well below 200 MiB) and needs no dev server or live preview. The button shows the percentage received; after a dropped connection the download asks again for the piece it was waiting on. The browser checks the bytes against the kept SHA-256 where it can (pages served over HTTPS or from `localhost`) and refuses a file that doesn't match, then saves it under the original's name. The whole file is held in the browser's memory until it is saved.
 
 **Agent updates:** a new revision replaces the view only when the user is idle at the top of the item. Otherwise, or when the item is pinned, a one-line revision bar offers "Show rev N" and "Compare".
 

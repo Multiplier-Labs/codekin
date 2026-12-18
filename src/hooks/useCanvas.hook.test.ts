@@ -275,3 +275,63 @@ describe('useCanvas openAt', () => {
     expect(hook.selected?.id).toBe('b')
   })
 })
+
+describe('useCanvas downloadOriginal', () => {
+  const bytes = 'FULL-RESOLUTION!'
+  const b64 = (s: string) => btoa(s)
+  async function sha256(s: string): Promise<string> {
+    const d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s))
+    return Array.from(new Uint8Array(d), b => b.toString(16).padStart(2, '0')).join('')
+  }
+  async function withOriginal(sha?: string) {
+    render('s1')
+    const original = { name: 'clip.mp4', size: bytes.length, sha256: sha ?? await sha256(bytes) }
+    deliver({ type: 'canvas_items', sessionId: 's1', items: [item('v', { kind: 'html', revisions: [{ n: 1, createdAt: '2026-11-14T10:00:00Z', size: 3, mediaType: 'text/html', original }] })] })
+  }
+  const requests = () => sent.filter((m): m is Extract<WsClientMessage, { type: 'canvas_original_get' }> => m.type === 'canvas_original_get')
+  const chunk = (requestId: string, offset: number, data: string, size = bytes.length) =>
+    deliver({ type: 'canvas_original_chunk', sessionId: 's1', itemId: 'v', revision: 1, requestId, offset, size, data: b64(data) })
+
+  it('asks for pieces in turn, reports progress and checks the hash', async () => {
+    await withOriginal()
+    const progress: number[] = []
+    let blob: Blob | undefined
+    act(() => { void hook.downloadOriginal('v', 1, f => { progress.push(f) }).then(b => { blob = b }) })
+    expect(requests()).toEqual([{ type: 'canvas_original_get', itemId: 'v', revision: 1, offset: 0, requestId: expect.any(String) as string }])
+    const id = requests()[0].requestId
+    chunk(id, 0, bytes.slice(0, 10))
+    expect(requests().at(-1)?.offset).toBe(10)
+    // A late duplicate of an earlier piece is ignored.
+    chunk(id, 0, bytes.slice(0, 10))
+    chunk(id, 10, bytes.slice(10))
+    await act(async () => { await new Promise(r => setTimeout(r, 0)) })
+    expect(progress).toEqual([10 / 16, 1])
+    expect(blob?.size).toBe(16)
+    expect(await blob?.text()).toBe(bytes)
+  })
+
+  it('carries on from where it was after a reconnect', async () => {
+    await withOriginal()
+    act(() => { void hook.downloadOriginal('v', 1) })
+    const id = requests()[0].requestId
+    chunk(id, 0, bytes.slice(0, 10))
+    deliver({ type: 'session_joined', sessionId: 's1' } as never)
+    expect(requests().at(-1)).toMatchObject({ offset: 10, requestId: id })
+  })
+
+  it('fails on an error reply or a hash that does not match', async () => {
+    await withOriginal()
+    let error: unknown
+    act(() => { void hook.downloadOriginal('v', 1).catch((e: unknown) => { error = e }) })
+    deliver({ type: 'canvas_original_chunk', sessionId: 's1', itemId: 'v', revision: 1, requestId: requests()[0].requestId, offset: 0, error: 'gone' })
+    await act(async () => { await new Promise(r => setTimeout(r, 0)) })
+    expect((error as Error).message).toBe('gone')
+
+    await withOriginal('0'.repeat(64))
+    sent.length = 0
+    act(() => { void hook.downloadOriginal('v', 1).catch((e: unknown) => { error = e }) })
+    chunk(requests()[0].requestId, 0, bytes)
+    await act(async () => { await new Promise(r => setTimeout(r, 0)) })
+    expect((error as Error).message).toMatch(/does not match/)
+  })
+})

@@ -86,6 +86,8 @@ export type WsClientMessage =
   | { type: 'canvas_list' }
   /** One item's content at `revision` (the latest when omitted). */
   | { type: 'canvas_get'; itemId: string; revision?: number }
+  /** A piece of a revision's original file, from `offset` (see canvas_original_chunk). */
+  | { type: 'canvas_original_get'; itemId: string; revision: number; offset: number; requestId: string }
   /** Open a file from the session's folder (or an attached `root`) as an item. */
   | { type: 'canvas_open_file'; path: string; root?: string }
   /** Pin an item at a revision so new ones wait; null unpins. */
@@ -218,6 +220,11 @@ export type WsServerMessage =
   | { type: 'canvas_item'; sessionId: string; item: CanvasItem; revision: number; content: string; encoding: 'utf8' | 'base64'; meta?: CanvasItemMeta }
   /** Transcript entry for a new item or revision; renders as a chat card. */
   | { type: 'canvas_event'; sessionId: string; itemId: string; kind: CanvasItemKind; title: string; revision: number; action: 'created' | 'updated'; by?: CanvasItemSource['type'] }
+  /**
+   * Reply to canvas_original_get (to the asking client only): base64 `data`
+   * from `offset`, at most one chunk, and the original's total `size`; or `error`.
+   */
+  | { type: 'canvas_original_chunk'; sessionId: string; itemId: string; revision: number; requestId: string; offset: number; size?: number; data?: string; error?: string }
   /** A failed request. `itemId`/`revision` are set when it was a canvas_get for that revision. */
   | { type: 'canvas_error'; message: string; sessionId?: string; itemId?: string; revision?: number }
   /** Reply to mcp_app_call (to the asking client only): the tool's result for the app, or why it didn't run. */
@@ -400,6 +407,18 @@ export interface CanvasRevision {
   mediaType: string
   /** Read from a file (an agent showing a file by path): repository content, gated like code. */
   fromFile?: true
+  /** A file kept with this revision to download as it is (e.g. the full-size video behind a smaller one shown). */
+  original?: CanvasOriginal
+}
+
+/** A revision's downloadable original: a copy of the file, taken when the revision was made. */
+export interface CanvasOriginal {
+  /** File name to save it as. */
+  name: string
+  /** Size in bytes. */
+  size: number
+  /** Hex SHA-256 of the bytes. */
+  sha256: string
 }
 
 /** Kind-specific data stored with a revision. */

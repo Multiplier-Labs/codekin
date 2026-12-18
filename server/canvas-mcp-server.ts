@@ -70,6 +70,10 @@ const nodesSchema = z.record(z.string(), z.object({
   description: z.string().optional().describe('One or two sentences shown when the user clicks the node'),
 })).optional().describe('Diagram only: Mermaid node id → what it refers to, so the user can click a node to see its file')
 
+const downloadSchema = z.string().optional().describe(
+  'A file the user can download from the item as it is, e.g. the full-resolution video behind a smaller one you show (up to 200 MiB; copied when shown). Same places as path.',
+)
+
 export function buildCanvasMcpServer(api: CanvasApi): McpServer {
   const server = new McpServer(
     { name: CANVAS_MCP_SERVER_NAME, version: '1.0.0' },
@@ -79,6 +83,7 @@ export function buildCanvasMcpServer(api: CanvasApi): McpServer {
         'reports and explanations (markdown), tabular results (table: CSV, TSV or JSON rows), architecture or flow diagrams (diagram: Mermaid), images such as screenshots (image: a file path),',
         'interactive charts (chart: a Vega-Lite JSON spec with its data inline as data.values; add a selection param so the user can select points or ranges), and small interactive pages (html: one self-contained file with inline scripts and styles; it has no network access).',
         'Give each item a short title, mention it in one line of your reply, and revise it with canvas_update rather than creating a near-duplicate.',
+        'When what you show is a smaller stand-in for a file the user may want as it is (a scaled-down video or image, a page summarizing a build or archive), pass that file as download: they can then save the original from the item.',
         'To show a web app you are working on, start its dev server yourself in the background, then call canvas_preview with its port: they see it live and can pick elements to point you at (through the hosted web app only if the relay serves live previews and they choose to show it live; otherwise they see snapshots).',
       ].join(' '),
     },
@@ -95,18 +100,19 @@ export function buildCanvasMcpServer(api: CanvasApi): McpServer {
         path: z.string().optional().describe('A file in the working directory instead of content. Required for images (png, jpg, gif, webp, svg).'),
         format: z.enum(['csv', 'tsv', 'json']).optional().describe('Table only: how inline content is encoded (default csv; json is an array of objects)'),
         nodes: nodesSchema,
+        download: downloadSchema,
       },
     },
     (args) => run(async () => {
       const { item } = await api.request('POST', '/items', args) as ItemReply
-      return `Shown in Canvas as "${item.title}" (${item.kind}, id ${item.id}, revision ${item.revision}). Revise it with canvas_update and this id.`
+      return `Shown in Canvas as "${item.title}" (${item.kind}, id ${item.id}, revision ${item.revision}).${args.download ? ' The user can download the original file from it.' : ''} Revise it with canvas_update and this id.`
     }),
   )
 
   server.registerTool(
     'canvas_update',
     {
-      description: 'Revise a Canvas item you showed earlier: new content (or path) and optionally a new title. Earlier revisions stay available to the user.',
+      description: 'Revise a Canvas item you showed earlier: new content (or path) and optionally a new title, or only a download to offer with what it shows. Earlier revisions stay available to the user.',
       inputSchema: {
         itemId: z.string().describe('The id canvas_show returned'),
         title: z.string().optional(),
@@ -114,6 +120,7 @@ export function buildCanvasMcpServer(api: CanvasApi): McpServer {
         path: z.string().optional(),
         format: z.enum(['csv', 'tsv', 'json']).optional(),
         nodes: nodesSchema,
+        download: downloadSchema,
       },
     },
     ({ itemId, ...rest }) => run(async () => {

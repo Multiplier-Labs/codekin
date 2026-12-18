@@ -6,7 +6,7 @@
  */
 
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react'
-import { IconAlertTriangle, IconCheck, IconChevronDown, IconCode, IconCopy, IconDots, IconDownload, IconGitCompare, IconPin, IconPinFilled, IconTrash } from '@tabler/icons-react'
+import { IconAlertTriangle, IconCheck, IconChevronDown, IconCode, IconCopy, IconDots, IconDownload, IconGitCompare, IconLoader2, IconPin, IconPinFilled, IconTrash } from '@tabler/icons-react'
 import type { CanvasItem } from '../../types'
 import { relativeTime, sourceLabel } from '../../lib/canvas'
 import type { ExportFormat } from '../../lib/canvasExport'
@@ -82,23 +82,34 @@ interface ActionsProps {
   onDelete: () => void
 }
 
-/** Download one format, then show a check (or why it failed) on the button for a moment. */
+/**
+ * Download one format, showing progress while a long one (an original)
+ * arrives, then a check (or why it failed) on the button for a moment.
+ */
 function useDownload() {
   const [status, setStatus] = useState<{ ok: true } | { ok: false; message: string } | null>(null)
+  /** Share received of a download in progress, or null. */
+  const [progress, setProgress] = useState<number | null>(null)
+  const busy = useRef(false)
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
   useEffect(() => () => { clearTimeout(timer.current) }, [])
   const run = (format: ExportFormat) => {
+    if (busy.current) return
+    busy.current = true
+    setStatus(null)
     const settle = (next: NonNullable<typeof status>) => {
+      busy.current = false
+      setProgress(null)
       setStatus(next)
       clearTimeout(timer.current)
       timer.current = setTimeout(() => { setStatus(null) }, next.ok ? 1500 : 4000)
     }
-    format.build().then(
+    format.build((fraction) => { setProgress(fraction) }).then(
       file => { saveFile(file.data, file.filename, file.mediaType); settle({ ok: true }) },
       (err: unknown) => { settle({ ok: false, message: err instanceof Error ? err.message : String(err) }) },
     )
   }
-  return { status, run }
+  return { status, progress, run }
 }
 
 const DOWNLOADED = isDesktopWebView() ? 'Saved to your Downloads folder' : 'Downloaded'
@@ -148,21 +159,28 @@ export function CanvasHeaderActions({ item, revision, narrow, sourceMode, onTogg
           <button type="button"
             onClick={() => { if (downloads.length === 1) download.run(downloads[0]); else setSaveOpen(o => !o) }}
             {...(downloads.length > 1 ? { 'aria-haspopup': 'menu' as const, 'aria-expanded': saveOpen } : {})}
-            className={ICON_BTN} aria-label="Download"
-            title={download.status ? (download.status.ok ? DOWNLOADED : `Couldn't download: ${download.status.message}`)
-              : downloads.length === 1 ? `Download (.${downloads[0].ext})` : 'Download'}>
-            {download.status?.ok ? <IconCheck size={17} className="text-success-5" />
-              : download.status ? <IconAlertTriangle size={17} className="text-error-5" />
-                : <IconDownload size={17} />}
+            className={`${ICON_BTN} ${download.progress !== null ? 'w-auto gap-1 px-1.5' : ''}`} aria-label="Download"
+            title={download.progress !== null ? `Downloading… ${Math.floor(download.progress * 100)}%`
+              : download.status ? (download.status.ok ? DOWNLOADED : `Couldn't download: ${download.status.message}`)
+                : downloads.length === 1 ? `Download (.${downloads[0].ext})` : 'Download'}>
+            {download.progress !== null
+              ? <><IconLoader2 size={17} className="animate-spin" /><span className="text-micro tabular-nums">{Math.floor(download.progress * 100)}%</span></>
+              : download.status?.ok ? <IconCheck size={17} className="text-success-5" />
+                : download.status ? <IconAlertTriangle size={17} className="text-error-5" />
+                  : <IconDownload size={17} />}
           </button>
           {saveOpen && (
-            <div role="menu" aria-label="Download as" className={`${MENU} right-0 w-56`}>
-              <div className="px-2.5 pb-1 pt-1.5 text-micro font-bold uppercase tracking-wide text-ink-muted">Download as</div>
-              {downloads.map(f => (
-                <button key={f.id} type="button" role="menuitem" onClick={() => { download.run(f); setSaveOpen(false) }} className={MENU_ROW}>
-                  <span className="min-w-0 flex-1 truncate">{f.label}</span>
-                  <span className="shrink-0 font-mono text-micro text-ink-faint">.{f.ext}</span>
-                </button>
+            <div role="menu" aria-label="Download as" className={`${MENU} right-0 w-64`}>
+              {downloads.map((f, i) => (
+                <Fragment key={f.id}>
+                  {(i === 0 || (f.id !== 'original' && downloads[i - 1].id === 'original')) && (
+                    <div className="px-2.5 pb-1 pt-1.5 text-micro font-bold uppercase tracking-wide text-ink-muted">{f.id === 'original' ? 'Original file' : 'Download as'}</div>
+                  )}
+                  <button type="button" role="menuitem" onClick={() => { download.run(f); setSaveOpen(false) }} className={MENU_ROW}>
+                    <span className="min-w-0 flex-1 truncate">{f.label}</span>
+                    <span className="shrink-0 font-mono text-micro text-ink-faint">{f.hint ?? `.${f.ext}`}</span>
+                  </button>
+                </Fragment>
               ))}
             </div>
           )}
@@ -178,8 +196,11 @@ export function CanvasHeaderActions({ item, revision, narrow, sourceMode, onTogg
             {narrow && canSource && row(<IconCode size={16} />, sourceMode ? 'Show rendered' : 'View source', onToggleSource)}
             {narrow && copyText !== undefined && row(<IconCopy size={16} />, 'Copy', copy)}
             {narrow && downloads.map(f => (
-              <Fragment key={`download-${f.id}`}>{row(<IconDownload size={16} />, downloads.length === 1 ? `Download (.${f.ext})` : `Download as ${f.label}`, () => { download.run(f) })}</Fragment>
+              <Fragment key={`download-${f.id}`}>{row(<IconDownload size={16} />, f.id === 'original' ? `Download ${f.label} (${f.hint ?? ''})` : downloads.length === 1 ? `Download (.${f.ext})` : `Download as ${f.label}`, () => { download.run(f) })}</Fragment>
             ))}
+            {narrow && download.progress !== null && (
+              <p className="px-2.5 py-1.5 text-meta text-ink-muted" role="status">Downloading… {Math.floor(download.progress * 100)}%</p>
+            )}
             {narrow && download.status && !download.status.ok && (
               <p className="px-2.5 py-1.5 text-meta text-error-5" role="alert">Couldn't download: {download.status.message}</p>
             )}
