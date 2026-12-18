@@ -469,6 +469,10 @@ export function createPreviewProxy(opts: PreviewProxyOptions): http.Server {
  *   markup excerpt and, for React dev builds, the component;
  * - goes back, forward or reloads on request.
  *
+ * In any frame, hello or not, it also saves the page's own `<a download>`
+ * links itself (fetch, then a blob link), since a download from inside the
+ * frame may go out without the preview's cookies.
+ *
  * Everything it sends is treated by Codekin as untrusted text from the app.
  */
 export function previewClientScript(hostPorts: number[] = [], parents: string[] = [], strict = false): string {
@@ -626,6 +630,44 @@ function previewClient(hostPorts: number[], parents: string[], strict: boolean):
       post({ type: 'codekin-preview:pick-ended' })
     }
   }
+
+  // --- downloads ---
+  // In the Canvas frame the preview's cookies belong to the frame, and the
+  // browser's download manager may not send them: an <a download> link would
+  // save the preview's "Open this preview from Codekin" page. The page's own
+  // fetch carries them, so fetch the file here and save the bytes.
+  const savedName = (url: URL, given: string, disposition: string | null): string => {
+    if (given) return given
+    const star = disposition && /filename\*\s*=\s*(?:UTF-8|utf-8)''([^;]+)/.exec(disposition)
+    if (star) { try { return decodeURIComponent(star[1].trim()) } catch { /* fall through */ } }
+    const plain = disposition && /filename\s*=\s*"?([^";]+)"?/i.exec(disposition)
+    if (plain) return plain[1].trim()
+    const last = url.pathname.split('/').pop() ?? ''
+    try { return decodeURIComponent(last) || 'download' } catch { return last || 'download' }
+  }
+  window.addEventListener('click', (e: MouseEvent) => {
+    if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
+    const a = e.target instanceof Element ? e.target.closest<HTMLAnchorElement>('a[download]') : null
+    if (!a?.href) return
+    let url: URL
+    try { url = new URL(a.href, location.href) } catch { return }
+    // Only the preview's own files; blob: and data: links (ours among them) save as they are.
+    if ((url.protocol !== 'http:' && url.protocol !== 'https:') || url.origin !== location.origin) return
+    e.preventDefault()
+    const given = a.getAttribute('download') ?? ''
+    fetch(url.href, { credentials: 'same-origin' }).then(async (res) => {
+      if (!res.ok) throw new Error(`${res.status} ${res.statusText}`)
+      const href = URL.createObjectURL(await res.blob())
+      const save = document.createElement('a')
+      save.href = href
+      save.download = savedName(url, given, res.headers.get('content-disposition'))
+      save.style.display = 'none'
+      document.body.append(save)
+      save.click()
+      save.remove()
+      setTimeout(() => { URL.revokeObjectURL(href) }, 60_000)
+    }).catch((err: unknown) => { report('error', `Download of ${url.pathname} failed: ${fmt(err)}`) })
+  })
 
   window.addEventListener('message', (e: MessageEvent) => {
     if (e.source !== window.parent) return
