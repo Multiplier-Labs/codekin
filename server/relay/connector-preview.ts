@@ -25,6 +25,13 @@ const LOOKUP_CACHE_MS = 5_000
 const LOCAL_CONNECT_TIMEOUT_MS = 5_000
 /** How long the relay may take to acknowledge the tunnel hello. */
 const ACK_TIMEOUT_MS = 10_000
+/**
+ * How often an open tunnel is checked: a ping goes out, and a tunnel that
+ * heard nothing from the relay since the last check is dropped. A connection
+ * can die without a close ever arriving (NAT state lost, a peer that went
+ * away), and a tunnel the connector still believes in is one it never redials.
+ */
+const TUNNEL_HEARTBEAT_MS = 30_000
 
 /** Which loopback port serves a preview name through the relay, or null when none does. */
 export type PreviewLookup = (name: string) => Promise<number | null>
@@ -80,6 +87,7 @@ export interface PreviewTunnelClientOptions {
   /** Opens the local connection (tests replace it). */
   connect?: (port: number) => net.Socket
   idleMs?: number
+  heartbeatMs?: number
   onStatus?: (status: 'open' | 'closed' | 'refused', detail?: string) => void
 }
 
@@ -87,6 +95,9 @@ export class PreviewTunnelClient {
   private socket: WebSocket | null = null
   private tunnel: PreviewTunnel | null = null
   private idleTimer: ReturnType<typeof setTimeout> | null = null
+  private heartbeat: ReturnType<typeof setInterval> | null = null
+  /** The socket waiting for its hello_ack. */
+  private dialing: WebSocket | null = null
 
   constructor(private readonly opts: PreviewTunnelClientOptions) {}
 
@@ -95,13 +106,18 @@ export class PreviewTunnelClient {
     return this.socket !== null
   }
 
-  /** Dial the tunnel unless one is open or opening. */
+  /**
+   * Dial the tunnel unless one is being opened. The relay asks only when it
+   * has no tunnel from this machine, so a tunnel open here is one it already
+   * dropped without its close arriving: replace it.
+   */
   ensure(): void {
-    if (this.socket) return
+    if (this.socket && this.socket === this.dialing) return
+    if (this.socket) this.drop()
     const socket = new WebSocket(previewTunnelUrl(this.opts.relayUrl), { maxPayload: TUNNEL_MAX_FRAME_BYTES })
     this.socket = socket
-    let acked = false
-    const ackTimer = setTimeout(() => { if (!acked) socket.terminate() }, ACK_TIMEOUT_MS)
+    this.dialing = socket
+    const ackTimer = setTimeout(() => { if (this.dialing === socket) socket.terminate() }, ACK_TIMEOUT_MS)
     ackTimer.unref()
 
     const onAck = (data: Buffer | ArrayBuffer | Buffer[], isBinary: boolean) => {
@@ -115,11 +131,14 @@ export class PreviewTunnelClient {
         socket.close(1000, 'refused')
         return
       }
-      acked = true
-      this.tunnel = new PreviewTunnel(socket, {
+      if (this.socket !== socket) { socket.terminate(); return }
+      this.dialing = null
+      const tunnel = new PreviewTunnel(socket, {
         onStream: (stream, open) => { this.serve(stream, open.name) },
-        onClose: () => { this.tunnel = null },
+        onClose: () => { if (this.tunnel === tunnel) this.tunnel = null },
       })
+      this.tunnel = tunnel
+      this.startHeartbeat(socket)
       this.opts.onStatus?.('open')
       this.armIdle()
     }
@@ -132,8 +151,10 @@ export class PreviewTunnelClient {
       clearTimeout(ackTimer)
       if (this.socket === socket) {
         this.socket = null
+        this.dialing = null
         this.tunnel = null
         this.clearIdle()
+        this.stopHeartbeat()
         this.opts.onStatus?.('closed')
       }
     })
@@ -142,11 +163,45 @@ export class PreviewTunnelClient {
 
   close(): void {
     this.clearIdle()
+    this.stopHeartbeat()
     const socket = this.socket
     this.socket = null
+    this.dialing = null
     this.tunnel?.close(1000, 'connector closed the tunnel')
     this.tunnel = null
     if (socket && socket.readyState !== WebSocket.CLOSED) socket.close(1000, 'connector closed the tunnel')
+  }
+
+  /** Close the tunnel without waiting on a peer that may be gone. */
+  private drop(): void {
+    const socket = this.socket
+    this.close()
+    socket?.terminate()
+    this.opts.onStatus?.('closed', 'no answer from the relay')
+  }
+
+  /**
+   * Ping the relay every heartbeat; anything heard from it (a pong, its own
+   * pings, tunnel frames) keeps the tunnel. Silence through a whole interval drops it.
+   */
+  private startHeartbeat(socket: WebSocket): void {
+    this.stopHeartbeat()
+    let heard = true
+    const hear = () => { heard = true }
+    socket.on('pong', hear)
+    socket.on('ping', hear)
+    socket.on('message', hear)
+    this.heartbeat = setInterval(() => {
+      if (this.socket !== socket) { this.stopHeartbeat(); return }
+      if (!heard) { this.drop(); return }
+      heard = false
+      if (socket.readyState === WebSocket.OPEN) socket.ping()
+    }, this.opts.heartbeatMs ?? TUNNEL_HEARTBEAT_MS)
+    this.heartbeat.unref()
+  }
+
+  private stopHeartbeat(): void {
+    if (this.heartbeat) { clearInterval(this.heartbeat); this.heartbeat = null }
   }
 
   private serve(stream: TunnelStream, name: string): void {
