@@ -33,6 +33,8 @@ export interface ClaudeModelInfo {
 /** Hardcoded fallback used until dynamic discovery completes.
  *  Per https://platform.claude.com/docs/en/about-claude/models/overview */
 export const FALLBACK_MODELS: ClaudeModelInfo[] = [
+  { id: 'claude-opus-5-6', label: 'Opus 5.6' },
+  { id: 'claude-sonnet-5-6', label: 'Sonnet 5.6' },
   { id: 'claude-opus-5-5', label: 'Opus 5.5' },
   { id: 'claude-fable-5-2', label: 'Fable 5.2' },
   { id: 'claude-fable-5-1', label: 'Fable 5.1' },
@@ -70,19 +72,24 @@ const CANDIDATE_MODEL_IDS: string[] = [
   'claude-fable-5-2',
   'claude-fable-5-3',
   'claude-fable-6',
-  // Opus family (4.6/4.7/4.8, 5 and 5.5 are live; probe ahead for new releases)
+  // Opus family (4.6/4.7/4.8, 5, 5.5 and 5.6 are live; probe ahead for new releases)
   'claude-opus-4-6',
   'claude-opus-4-7',
   'claude-opus-4-8',
   'claude-opus-5',
   'claude-opus-5-5',
   'claude-opus-5-6',
+  'claude-opus-5-7',
   'claude-opus-6',
-  // Sonnet family (4.6 and 5 are live; probe ahead)
+  // Sonnet family (4.6, 5 and 5.6 are live; probe ahead). Sonnet 5.6 shipped
+  // alongside Opus 5.6, so its point-release guesses track the Opus minor
+  // rather than stepping up from 5.
   'claude-sonnet-4-6',
   'claude-sonnet-4-7',
   'claude-sonnet-5',
   'claude-sonnet-5-1',
+  'claude-sonnet-5-6',
+  'claude-sonnet-5-7',
   'claude-sonnet-6',
   // Haiku family (currently 4.5 is latest — note dated suffix; probe ahead)
   'claude-haiku-4-5-20251001',
