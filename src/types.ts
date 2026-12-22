@@ -113,6 +113,8 @@ export function effortLabel(effort: string): string {
 
 /** Static models for Claude Code CLI. Used as fallback before dynamic discovery completes. */
 export const CLAUDE_MODELS: ModelOption[] = [
+  { id: 'claude-opus-5-6', label: 'Opus 5.6' },
+  { id: 'claude-sonnet-5-6', label: 'Sonnet 5.6' },
   { id: 'claude-opus-5-5', label: 'Opus 5.5' },
   { id: 'claude-fable-5-2', label: 'Fable 5.2' },
   { id: 'claude-fable-5-1', label: 'Fable 5.1' },
