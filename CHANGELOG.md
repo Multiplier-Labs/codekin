@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.15.2] - 2026-12-25
+
+### Added
+- **Download the original file from Canvas.** An agent can attach a file to a Canvas item with the `download` option of `canvas_show` and `canvas_update`, for example the full-size video behind a scaled-down copy. The **Download** menu lists the original first with its size, shows progress and resumes after a reconnect. Originals can be up to 200 MiB per file and 1 GiB per session. Through the relay, downloading one needs the same permission as opening repository files (#991).
+- Opus 5.6 and Sonnet 5.6 in the built-in model list and the workflow model picker. Sonnet 5.6 is now also found by model discovery when Claude is signed in with a subscription (#992).
+
+### Fixed
+- Live previews through the relay no longer keep failing with "The computer did not open its preview connection" after the preview connection was lost without being closed. The connector now replaces a stale connection when the relay asks for one, and checks open connections every 30 seconds (#989).
+- Download links in a live preview shown through the relay save the linked file instead of an HTML page (#990).
+
+### Security
+- Development dependencies: `vite` 8.4.4 (GHSA-p4f5-76q4-ffq7) and `parse5` 8.1.1 (GHSA-wp8c-jm64-5g84) (#989, #993).
+
 ## [0.15.1] - 2026-12-16
 
 ### Added
